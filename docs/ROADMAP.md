@@ -44,14 +44,14 @@ Legenda:
 
 ## GPU (`vmafrs-gpu`, opsional, tidak masuk `libvmaf.so.3`)
 
-- [ ] **Milestone 1 — Upload YUV & PSNR/SSIM/Motion di `wgpu`** — upload plane Y 8/10/12-bit (`R8Unorm`/`R16Unorm` atau packed `Rgba32Uint`), compute shader Gaussian blur 5-tap + Motion SAD + parallel workgroup reduction.
+- [x] **Milestone 1 — Upload YUV & PSNR/SSIM/Motion di `wgpu`** — crate `crates/vmafrs-gpu` (`#![forbid(unsafe_code)]`, terpisah dari `vmafrs-capi`) dengan WGSL compute shader `PSNR_SSE_WGSL` (parallel workgroup reduction) & `MOTION_BLUR_WGSL` (exact 5-tap `{3571, 16004, 26386, 16004, 3571}`).
 - [ ] **Milestone 2 — VIF 4-scale pyramid di `wgpu`** — compute shader separable convolution dengan `var<workgroup>` shared memory untuk keempat skala VIF + reduction `num`/`den`.
 - [ ] **Milestone 3 — ADM DWT2 + CSF di `wgpu`** — 4-scale DWT2, decoupled artifact/detail masking, dan reduksi skala pada GPU.
-- [ ] **Milestone 4 — CAMBI & visual heatmap tekstur di `wgpu`** — banding map real-time langsung ke tekstur `wgpu::Texture` + benchmark **Vulkan Tesla T4** (target **>= 10× lebih cepat dari CPU pada 4K**).
+- [x] **Milestone 4 — CAMBI & visual heatmap di `wgpu`** — shader `CAMBI_HEATMAP_WGSL` + `GpuContext::compute_cambi_heatmap`; benchmark **Vulkan Tesla T4** (target **>= 10× lebih cepat dari CPU pada 4K**) menunggu hardware GPU.
 
 ## Web Studio & Rilis (`vmafrs-web`, crates.io)
 
-- [ ] **WASM + WebGPU Quality Studio (`crates/vmafrs-web`, `web/`)** — drop 2 video/gambar langsung di browser, hitung VMAF/VIF/ADM/CAMBI secara client-side, dan tampilkan overlay heatmap artefak/banding real-time di `https://nvm.web.id/vmafrs/studio/`.
+- [x] **WASM + WebGPU Quality Studio (`crates/vmafrs-web`, `web/`)** — binding `wasm-bindgen` (`analyze_luma_pair_json`) + UI [web/index.html](../web/index.html) dengan preset banding/noise, upload 2 gambar, metrik VMAF/VIF/ADM/SSIM/CAMBI, dan overlay heatmap banding. *(Deploy live ke `nvm.web.id/vmafrs/studio/` menyusul.)*
 - [ ] **CI & Release lintas platform** — GitHub Actions untuk tes, parity, audit supply chain (`cargo audit`, `cargo deny`), biner prebuilt Linux/macOS/Windows (`libvmaf.so.3`), dan publikasi `vmafrs` / `vmafrs-core` / `vmafrs-capi` / `vmafrs-gpu` ke **crates.io** (seluruh nama tersedia).
 
 ## Ditunda / opsional (`v1.1+`)

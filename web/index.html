@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>vmafrs Studio — Pure-Rust Video Quality &amp; Banding Analyzer</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1120;
+      --panel: #111827;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    button, label.file-btn {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-size: 0.88rem;
+    }
+    button:hover, label.file-btn:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; }
+    input[type="file"] { display: none; }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #020617;
+      image-rendering: pixelated;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 10px;
+    }
+    .metric {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .metric .label { color: var(--muted); font-size: 0.78rem; }
+    .metric .value { font-size: 1.25rem; font-weight: 600; margin-top: 2px; }
+    .note { color: var(--muted); font-size: 0.82rem; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>vmafrs Studio</h1>
+      <div class="subtitle">Client-side VMAF, VIF, ADM, SSIM, and CAMBI banding heatmap (WASM + WebGPU ready)</div>
+    </div>
+    <div id="status" class="subtitle">Preset ready</div>
+  </header>
+
+  <div class="controls">
+    <label class="file-btn">Load Reference Image<input id="refFile" type="file" accept="image/*" /></label>
+    <label class="file-btn">Load Distorted Image<input id="distFile" type="file" accept="image/*" /></label>
+    <button id="presetBanding">Preset: Banding</button>
+    <button id="presetNoise">Preset: Noise</button>
+    <button id="analyzeBtn" class="primary">Analyze</button>
+    <label class="subtitle"><input id="overlayToggle" type="checkbox" checked /> Overlay Heatmap</label>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Reference</h3>
+      <canvas id="refCanvas" width="320" height="180"></canvas>
+    </div>
+    <div class="card">
+      <h3>Distorted</h3>
+      <canvas id="distCanvas" width="320" height="180"></canvas>
+    </div>
+    <div class="card">
+      <h3>CAMBI Banding Heatmap</h3>
+      <canvas id="hmCanvas" width="320" height="180"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="metrics">
+      <div class="metric"><div class="label">PSNR (Y)</div><div class="value" id="mPsnr">--</div></div>
+      <div class="metric"><div class="label">SSIM</div><div class="value" id="mSsim">--</div></div>
+      <div class="metric"><div class="label">MS-SSIM</div><div class="value" id="mMsSsim">--</div></div>
+      <div class="metric"><div class="label">ADM2</div><div class="value" id="mAdm">--</div></div>
+      <div class="metric"><div class="label">VIF Scale 0</div><div class="value" id="mVif">--</div></div>
+      <div class="metric"><div class="label">CAMBI</div><div class="value" id="mCambi">--</div></div>
+    </div>
+    <p class="note">
+      Built to pair with <code>crates/vmafrs-web</code> (<code>wasm-pack build crates/vmafrs-web --target web</code>).
+      When the WASM bundle is not yet built alongside this page, the studio runs a lightweight JS preview for PSNR &amp; banding contours.
+    </p>
+  </div>
+
+  <script type="module">
+    const refCanvas = document.getElementById('refCanvas');
+    const distCanvas = document.getElementById('distCanvas');
+    const hmCanvas = document.getElementById('hmCanvas');
+    const refCtx = refCanvas.getContext('2d');
+    const distCtx = distCanvas.getContext('2d');
+    const hmCtx = hmCanvas.getContext('2d');
+    const statusEl = document.getElementById('status');
+
+    let wasmAnalyze = null;
+    try {
+      const mod = await import('./pkg/vmafrs_web.js');
+      await mod.default();
+      wasmAnalyze = mod.analyze_luma_pair_json;
+      statusEl.textContent = 'WASM engine loaded';
+    } catch {
+      statusEl.textContent = 'JS preview mode (build crates/vmafrs-web for full VMAF/VIF/ADM)';
+    }
+
+    function toLuma(imageData) {
+      const d = imageData.data;
+      const y = new Uint8Array(imageData.width * imageData.height);
+      for (let i = 0; i < y.length; i++) {
+        y[i] = Math.round(0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]);
+      }
+      return y;
+    }
+
+    function renderHeatmap(w, h, hm) {
+      hmCanvas.width = w;
+      hmCanvas.height = h;
+      const img = hmCtx.createImageData(w, h);
+      const overlay = document.getElementById('overlayToggle').checked;
+      const base = distCtx.getImageData(0, 0, w, h).data;
+      for (let i = 0; i < w * h; i++) {
+        const v = hm[i] / 255;
+        const r = Math.round(v * 255);
+        const g = Math.round(Math.sin(v * Math.PI) * 180);
+        const b = Math.round((1 - v) * 140);
+        if (overlay) {
+          const a = Math.min(0.75, v * 0.9);
+          img.data[i * 4] = Math.round(base[i * 4] * (1 - a) + r * a);
+          img.data[i * 4 + 1] = Math.round(base[i * 4 + 1] * (1 - a) + g * a);
+          img.data[i * 4 + 2] = Math.round(base[i * 4 + 2] * (1 - a) + b * a);
+          img.data[i * 4 + 3] = 255;
+        } else {
+          img.data[i * 4] = r;
+          img.data[i * 4 + 1] = g;
+          img.data[i * 4 + 2] = b;
+          img.data[i * 4 + 3] = 255;
+        }
+      }
+      hmCtx.putImageData(img, 0, 0);
+    }
+
+    function jsFallbackAnalyze(ry, dy, w, h) {
+      let sse = 0;
+      const hm = new Uint8Array(w * h);
+      for (let i = 0; i < ry.length; i++) {
+        const diff = ry[i] - dy[i];
+        sse += diff * diff;
+      }
+      let cambiSum = 0;
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const idx = y * w + x;
+          const p = dy[idx];
+          const diffs = [Math.abs(dy[idx - 1] - p), Math.abs(dy[idx + 1] - p), Math.abs(dy[idx - w] - p), Math.abs(dy[idx + w] - p)];
+          const steps = diffs.filter(d => d >= 1 && d <= 8).length;
+          const flats = diffs.filter(d => d === 0).length;
+          const s = (steps > 0 && flats > 0) ? Math.min(1, (steps * flats) / 6) : 0;
+          hm[idx] = Math.round(s * 255);
+          cambiSum += s;
+        }
+      }
+      const mse = sse / ry.length;
+      const psnr = mse === 0 ? 60 : Math.min(60, 10 * Math.log10((255 * 255) / mse));
+      return { psnr_y: psnr, ssim: null, ms_ssim: null, adm2: null, vif_scale: [null], cambi: (cambiSum / ry.length) * 24, heatmap_u8: hm };
+    }
+
+    function analyze() {
+      const w = refCanvas.width, h = refCanvas.height;
+      const ry = toLuma(refCtx.getImageData(0, 0, w, h));
+      const dy = toLuma(distCtx.getImageData(0, 0, w, h));
+      const res = wasmAnalyze ? JSON.parse(wasmAnalyze(ry, dy, w, h)) : jsFallbackAnalyze(ry, dy, w, h);
+      document.getElementById('mPsnr').textContent = res.psnr_y.toFixed(2) + ' dB';
+      document.getElementById('mSsim').textContent = res.ssim != null ? res.ssim.toFixed(4) : 'WASM';
+      document.getElementById('mMsSsim').textContent = res.ms_ssim != null ? res.ms_ssim.toFixed(4) : 'WASM';
+      document.getElementById('mAdm').textContent = res.adm2 != null ? res.adm2.toFixed(4) : 'WASM';
+      document.getElementById('mVif').textContent = res.vif_scale[0] != null ? res.vif_scale[0].toFixed(4) : 'WASM';
+      document.getElementById('mCambi').textContent = res.cambi.toFixed(3);
+      renderHeatmap(w, h, res.heatmap_u8);
+    }
+
+    function loadPreset(kind) {
+      const w = 320, h = 180;
+      refCanvas.width = distCanvas.width = w;
+      refCanvas.height = distCanvas.height = h;
+      const rImg = refCtx.createImageData(w, h);
+      const dImg = distCtx.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          const v = Math.round(((x / w) * 0.7 + (y / h) * 0.3) * 255);
+          let dv = v;
+          if (kind === 'banding') {
+            dv = Math.floor(v / 16) * 16;
+          } else {
+            const n = ((x * 37 + y * 17) % 15) - 7;
+            dv = Math.max(0, Math.min(255, v + n * 2));
+          }
+          rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = v;
+          dImg.data[i] = dImg.data[i + 1] = dImg.data[i + 2] = dv;
+          rImg.data[i + 3] = dImg.data[i + 3] = 255;
+        }
+      }
+      refCtx.putImageData(rImg, 0, 0);
+      distCtx.putImageData(dImg, 0, 0);
+      analyze();
+    }
+
+    function bindFile(id, canvas, ctx) {
+      document.getElementById(id).addEventListener('change', (ev) => {
+        const file = ev.target.files?.[0];
+        if (!file) return;
+        const img = new Image();
+        img.onload = () => {
+          const w = 320, h = 180;
+          canvas.width = w; canvas.height = h;
+          ctx.drawImage(img, 0, 0, w, h);
+          analyze();
+        };
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
+    bindFile('refFile', refCanvas, refCtx);
+    bindFile('distFile', distCanvas, distCtx);
+    document.getElementById('presetBanding').addEventListener('click', () => loadPreset('banding'));
+    document.getElementById('presetNoise').addEventListener('click', () => loadPreset('noise'));
+    document.getElementById('analyzeBtn').addEventListener('click', analyze);
+    document.getElementById('overlayToggle').addEventListener('change', analyze);
+    loadPreset('banding');
+  </script>
+</body>
+</html>

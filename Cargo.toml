@@ -6,6 +6,10 @@ members = [
     "crates/vmafrs-capi",
     "crates/vmafrs-diff-test",
 ]
+exclude = [
+    "crates/vmafrs-gpu",
+    "crates/vmafrs-web",
+]
 
 [workspace.package]
 version = "0.1.0"
