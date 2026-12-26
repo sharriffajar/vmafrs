@@ -305,3 +305,252 @@ fn main(
     }
 }
 "#;
+
+/// Horizontal 1D db2 wavelet transform pass for ADM (`width -> width/2`).
+pub const ADM_DWT2_H_WGSL: &str = r#"
+struct Dims {
+    width: u32,
+    height: u32,
+    hw: u32,
+    _pad: u32,
+};
+
+@group(0) @binding(0) var<uniform> dims: Dims;
+@group(0) @binding(1) var<storage, read> src: array<f32>;
+@group(0) @binding(2) var<storage, read_write> lo_out: array<f32>;
+@group(0) @binding(3) var<storage, read_write> hi_out: array<f32>;
+
+fn reflect_idx(idx: i32, len: i32) -> i32 {
+    if (len <= 1) { return 0; }
+    var i = idx;
+    while (i < 0 || i >= len) {
+        if (i < 0) { i = -i - 1; }
+        else { i = 2 * len - i - 1; }
+    }
+    return i;
+}
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= dims.hw || gid.y >= dims.height) {
+        return;
+    }
+    var lo = array<f32, 4>(
+        15826.0 / 32768.0, 27411.0 / 32768.0, 7345.0 / 32768.0, -4240.0 / 32768.0
+    );
+    var hi = array<f32, 4>(
+        -4240.0 / 32768.0, -7345.0 / 32768.0, 27411.0 / 32768.0, -15826.0 / 32768.0
+    );
+    let base = i32(gid.x * 2u) - 1;
+    let row = gid.y * dims.width;
+    var s_lo: f32 = 0.0;
+    var s_hi: f32 = 0.0;
+    for (var k: i32 = 0; k < 4; k = k + 1) {
+        let xx = u32(reflect_idx(base + k, i32(dims.width)));
+        let v = src[row + xx];
+        s_lo = s_lo + v * lo[k];
+        s_hi = s_hi + v * hi[k];
+    }
+    let idx = gid.y * dims.hw + gid.x;
+    lo_out[idx] = s_lo;
+    hi_out[idx] = s_hi;
+}
+"#;
+
+/// Vertical 1D db2 wavelet transform pass for ADM producing `(v, h, d)` detail subbands.
+pub const ADM_DWT2_V_WGSL: &str = r#"
+struct Dims {
+    hw: u32,
+    height: u32,
+    hh: u32,
+    _pad: u32,
+};
+
+@group(0) @binding(0) var<uniform> dims: Dims;
+@group(0) @binding(1) var<storage, read> lo_in: array<f32>;
+@group(0) @binding(2) var<storage, read> hi_in: array<f32>;
+@group(0) @binding(3) var<storage, read_write> band_v: array<f32>;
+@group(0) @binding(4) var<storage, read_write> band_h: array<f32>;
+@group(0) @binding(5) var<storage, read_write> band_d: array<f32>;
+
+fn reflect_idx(idx: i32, len: i32) -> i32 {
+    if (len <= 1) { return 0; }
+    var i = idx;
+    while (i < 0 || i >= len) {
+        if (i < 0) { i = -i - 1; }
+        else { i = 2 * len - i - 1; }
+    }
+    return i;
+}
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= dims.hw || gid.y >= dims.hh) {
+        return;
+    }
+    var lo = array<f32, 4>(
+        15826.0 / 32768.0, 27411.0 / 32768.0, 7345.0 / 32768.0, -4240.0 / 32768.0
+    );
+    var hi = array<f32, 4>(
+        -4240.0 / 32768.0, -7345.0 / 32768.0, 27411.0 / 32768.0, -15826.0 / 32768.0
+    );
+    let base = i32(gid.y * 2u) - 1;
+    var sv: f32 = 0.0;
+    var sh: f32 = 0.0;
+    var sd: f32 = 0.0;
+    for (var k: i32 = 0; k < 4; k = k + 1) {
+        let yy = u32(reflect_idx(base + k, i32(dims.height)));
+        let l = lo_in[yy * dims.hw + gid.x];
+        let h = hi_in[yy * dims.hw + gid.x];
+        sv = sv + l * hi[k];
+        sh = sh + h * lo[k];
+        sd = sd + h * hi[k];
+    }
+    let idx = gid.y * dims.hw + gid.x;
+    band_v[idx] = sv;
+    band_h[idx] = sh;
+    band_d[idx] = sd;
+}
+"#;
+
+/// Decouple distorted ADM detail bands with `angle_flag` (`cos(1deg)^2`) and CSF weighting.
+pub const ADM_DECOUPLE_CSF_WGSL: &str = r#"
+struct Params {
+    len: u32,
+    gain_limit: f32,
+    rf_hv: f32,
+    rf_d: f32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> ref_h: array<f32>;
+@group(0) @binding(2) var<storage, read> ref_v: array<f32>;
+@group(0) @binding(3) var<storage, read> ref_d: array<f32>;
+@group(0) @binding(4) var<storage, read> dis_h: array<f32>;
+@group(0) @binding(5) var<storage, read> dis_v: array<f32>;
+@group(0) @binding(6) var<storage, read> dis_d: array<f32>;
+@group(0) @binding(7) var<storage, read_write> dec_r_out: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read_write> csf_a_out: array<vec4<f32>>;
+
+fn decouple_coeff(o: f32, t: f32, angle_flag: bool, gain_limit: f32) -> vec2<f32> {
+    var k: f32 = 1.0;
+    if (o != 0.0) {
+        k = clamp(t / o, 0.0, 1.0);
+    }
+    var rst = k * o;
+    if (angle_flag) {
+        if (rst > 0.0) { rst = min(rst * gain_limit, t); }
+        else if (rst < 0.0) { rst = max(rst * gain_limit, t); }
+    }
+    return vec2<f32>(rst, t - rst);
+}
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    if (idx >= params.len) {
+        return;
+    }
+    let oh = ref_h[idx];
+    let ov = ref_v[idx];
+    let od = ref_d[idx];
+    let th = dis_h[idx];
+    let tv = dis_v[idx];
+    let td = dis_d[idx];
+
+    let ot_dp = oh * th + ov * tv;
+    let o_sq = oh * oh + ov * ov;
+    let t_sq = th * th + tv * tv;
+    let cos_1deg_sq: f32 = 0.9996954135;
+    let angle_flag = (ot_dp >= 0.0) && (ot_dp * ot_dp >= cos_1deg_sq * o_sq * t_sq);
+
+    let h = decouple_coeff(oh, th, angle_flag, params.gain_limit);
+    let v = decouple_coeff(ov, tv, angle_flag, params.gain_limit);
+    let d = decouple_coeff(od, td, angle_flag, params.gain_limit);
+
+    dec_r_out[idx] = vec4<f32>(h.x, v.x, d.x, 0.0);
+    csf_a_out[idx] = vec4<f32>(abs(h.y) * params.rf_hv, abs(v.y) * params.rf_hv, abs(d.y) * params.rf_d, 0.0);
+}
+"#;
+
+/// Contrast masking (`adm_cm`) and parallel workgroup reduction of L3 `(num^3, den^3)`.
+pub const ADM_CM_REDUCE_WGSL: &str = r#"
+struct Params {
+    bw: u32,
+    bh: u32,
+    rf_hv: f32,
+    rf_d: f32,
+    left: u32,
+    right: u32,
+    top: u32,
+    bottom: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> ref_h: array<f32>;
+@group(0) @binding(2) var<storage, read> ref_v: array<f32>;
+@group(0) @binding(3) var<storage, read> ref_d: array<f32>;
+@group(0) @binding(4) var<storage, read> dec_r: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> csf_a: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> out_nd: array<vec2<f32>>;
+
+var<workgroup> shared_nd: array<vec2<f32>, 256>;
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let idx = gid.x;
+    let total = params.bw * params.bh;
+    var num3: f32 = 0.0;
+    var den3: f32 = 0.0;
+
+    if (idx < total) {
+        let x = idx % params.bw;
+        let y = idx / params.bw;
+        if (x >= params.left && x < params.right && y >= params.top && y < params.bottom) {
+            let bw_i = i32(params.bw);
+            let bh_i = i32(params.bh);
+            let ca0 = csf_a[idx];
+            var thr = (ca0.x + ca0.y + ca0.z) * (1.0 / 15.0);
+            for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+                let yy = clamp(i32(y) + dy, 0, bh_i - 1);
+                for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+                    if (dy == 0 && dx == 0) { continue; }
+                    let xx = clamp(i32(x) + dx, 0, bw_i - 1);
+                    let cn = csf_a[u32(yy) * params.bw + u32(xx)];
+                    thr = thr + (cn.x + cn.y + cn.z) * (1.0 / 30.0);
+                }
+            }
+            let r = dec_r[idx];
+            let rw_h = max(abs(r.x) * params.rf_hv - thr, 0.0);
+            let rw_v = max(abs(r.y) * params.rf_hv - thr, 0.0);
+            let rw_d = max(abs(r.z) * params.rf_d - thr, 0.0);
+            num3 = rw_h * rw_h * rw_h + rw_v * rw_v * rw_v + rw_d * rw_d * rw_d;
+
+            let dw_h = abs(ref_h[idx]) * params.rf_hv;
+            let dw_v = abs(ref_v[idx]) * params.rf_hv;
+            let dw_d = abs(ref_d[idx]) * params.rf_d;
+            den3 = dw_h * dw_h * dw_h + dw_v * dw_v * dw_v + dw_d * dw_d * dw_d;
+        }
+    }
+
+    shared_nd[lid.x] = vec2<f32>(num3, den3);
+    workgroupBarrier();
+
+    var stride: u32 = 128u;
+    while (stride > 0u) {
+        if (lid.x < stride) {
+            shared_nd[lid.x] = shared_nd[lid.x] + shared_nd[lid.x + stride];
+        }
+        workgroupBarrier();
+        stride = stride >> 1u;
+    }
+
+    if (lid.x == 0u) {
+        out_nd[wid.x] = shared_nd[0];
+    }
+}
+"#;

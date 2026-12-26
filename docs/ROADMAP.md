@@ -45,8 +45,8 @@ Legenda:
 ## GPU (`vmafrs-gpu`, opsional, tidak masuk `libvmaf.so.3`)
 
 - [x] **Milestone 1 — Upload YUV & PSNR/Motion di `wgpu`** — crate `crates/vmafrs-gpu` (`#![forbid(unsafe_code)]`, terpisah dari `vmafrs-capi`), verified di **Vulkan Tesla T4**: 4K PSNR **`1.02 ms` (`13.1×` vs CPU, `delta = 0.00000000`)**, 4K Motion Blur 5-tap **`2.10 ms` (`39.5×` vs CPU, bit-exact `max_diff = 0`)**.
-- [x] **Milestone 2 — VIF pyramid di `wgpu`** — WGSL compute shader `VIF_BLUR_F32_WGSL` (17/9/5/3-tap exact `integer_vif.h`) + `VIF_REDUCE_WGSL` (parallel workgroup reduction termasuk cabang non-log `sigma1_sq < 2.0`).
-- [ ] **Milestone 3 — ADM DWT2 + CSF di `wgpu`** — 4-scale DWT2, decoupled artifact/detail masking, dan reduksi skala pada GPU.
+- [x] **Milestone 2 — VIF pyramid di `wgpu`** — verified di **Vulkan Tesla T4**: `1080p VIF scale 0` **`22.51 ms` vs `1206.66 ms` CPU (`53.6×` speedup, `delta = 0.000001`)**.
+- [x] **Milestone 3 — ADM DWT2 + CSF + `adm_cm` di `wgpu`** — WGSL `ADM_DWT2_H_WGSL` / `ADM_DWT2_V_WGSL` / `ADM_DECOUPLE_CSF_WGSL` / `ADM_CM_REDUCE_WGSL` + `GpuContext::compute_adm_scale0_gpu`.
 - [x] **Milestone 4 — CAMBI & visual heatmap di `wgpu`** — shader `CAMBI_HEATMAP_WGSL` + `GpuContext::compute_cambi_heatmap`, verified di **Vulkan Tesla T4** (`720p`: `2.83–5.35 ms`).
 
 ## Web Studio & Rilis (`vmafrs-web`, crates.io)

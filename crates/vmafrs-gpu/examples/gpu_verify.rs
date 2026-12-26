@@ -1,7 +1,8 @@
 use std::time::Instant;
 use vmafrs_core::{
-    blur_luma_q8, compute_cambi, compute_psnr, compute_vif, generate_corpus_pair, CambiConfig,
-    FixtureKind, PixelFormat, DEFAULT_VIF_ENHN_GAIN_LIMIT,
+    blur_luma_q8, compute_adm, compute_cambi, compute_psnr, compute_vif, generate_corpus_pair,
+    CambiConfig, FixtureKind, PixelFormat, DEFAULT_ADM_ENHN_GAIN_LIMIT,
+    DEFAULT_VIF_ENHN_GAIN_LIMIT,
 };
 use vmafrs_gpu::GpuContext;
 
@@ -91,7 +92,22 @@ fn main() {
     );
     assert!(vif_delta < 1e-3, "VIF scale0 GPU/CPU mismatch: {vif_delta}");
 
-    // 4. CAMBI heatmap sanity
+    // 4. 1080p ADM scale 0 parity & benchmark (CPU vs GPU)
+    let t_a_cpu = Instant::now();
+    let cpu_adm0 = compute_adm(r1080, d1080, DEFAULT_ADM_ENHN_GAIN_LIMIT).unwrap().scale[0];
+    let cpu_adm_ms = t_a_cpu.elapsed().as_secs_f64() * 1000.0;
+    let t_a_gpu = Instant::now();
+    let gpu_adm0 = gpu
+        .compute_adm_scale0_gpu(&r_f32, &d_f32, 1920, 1080, DEFAULT_ADM_ENHN_GAIN_LIMIT as f32)
+        .unwrap();
+    let gpu_adm_ms = t_a_gpu.elapsed().as_secs_f64() * 1000.0;
+    let adm_delta = (cpu_adm0 - gpu_adm0).abs();
+    println!(
+        "[1080p 8-bit ADM scale0] CPU={cpu_adm0:.6} ({cpu_adm_ms:.2}ms) | GPU={gpu_adm0:.6} ({gpu_adm_ms:.2}ms) | delta={adm_delta:.6}"
+    );
+    assert!(adm_delta < 1e-3, "ADM scale0 GPU/CPU mismatch: {adm_delta}");
+
+    // 5. CAMBI heatmap sanity
     let grad = generate_corpus_pair(FixtureKind::Gradient, PixelFormat::Yuv420p, 1280, 720, 8, 1, 0);
     let t_hm = Instant::now();
     let hm_gpu = gpu.compute_cambi_heatmap(&grad[0].0).unwrap();

@@ -80,6 +80,37 @@ struct VifReduceParams {
     _pad: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct AdmDwtDims {
+    a: u32,
+    b: u32,
+    c: u32,
+    _pad: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct AdmDecoupleParams {
+    len: u32,
+    gain_limit: f32,
+    rf_hv: f32,
+    rf_d: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct AdmCmParams {
+    bw: u32,
+    bh: u32,
+    rf_hv: f32,
+    rf_d: f32,
+    left: u32,
+    right: u32,
+    top: u32,
+    bottom: u32,
+}
+
 /// Active `wgpu` device and queue handle.
 pub struct GpuContext {
     device: wgpu::Device,
@@ -89,6 +120,10 @@ pub struct GpuContext {
     motion_pipeline: wgpu::ComputePipeline,
     vif_blur_pipeline: wgpu::ComputePipeline,
     vif_reduce_pipeline: wgpu::ComputePipeline,
+    adm_dwt_h_pipeline: wgpu::ComputePipeline,
+    adm_dwt_v_pipeline: wgpu::ComputePipeline,
+    adm_decouple_pipeline: wgpu::ComputePipeline,
+    adm_cm_pipeline: wgpu::ComputePipeline,
     adapter_name: String,
 }
 
@@ -187,6 +222,25 @@ impl GpuContext {
             cache: None,
         });
 
+        let mk_pipe = |label: &str, wgsl: &str| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &shader,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let adm_dwt_h_pipeline = mk_pipe("vmafrs-adm-dwt-h", shaders::ADM_DWT2_H_WGSL);
+        let adm_dwt_v_pipeline = mk_pipe("vmafrs-adm-dwt-v", shaders::ADM_DWT2_V_WGSL);
+        let adm_decouple_pipeline = mk_pipe("vmafrs-adm-decouple", shaders::ADM_DECOUPLE_CSF_WGSL);
+        let adm_cm_pipeline = mk_pipe("vmafrs-adm-cm", shaders::ADM_CM_REDUCE_WGSL);
+
         Ok(Self {
             device,
             queue,
@@ -195,6 +249,10 @@ impl GpuContext {
             motion_pipeline,
             vif_blur_pipeline,
             vif_reduce_pipeline,
+            adm_dwt_h_pipeline,
+            adm_dwt_v_pipeline,
+            adm_decouple_pipeline,
+            adm_cm_pipeline,
             adapter_name,
         })
     }
@@ -563,6 +621,234 @@ impl GpuContext {
         Ok(if acc_den == 0.0 { 1.0 } else { acc_num / acc_den })
     }
 
+    /// Compute ADM scale 0 score on GPU (db2 DWT2 + `angle_flag` decoupling + CSF + `adm_cm`).
+    pub fn compute_adm_scale0_gpu(
+        &self,
+        ref_f32: &[f32],
+        dist_f32: &[f32],
+        width: usize,
+        height: usize,
+        gain_limit: f32,
+    ) -> Result<f64> {
+        let len = width * height;
+        let hw = width / 2;
+        let hh = height / 2;
+        let sub_len = hw * hh;
+        if ref_f32.len() != len || dist_f32.len() != len || hw < 3 || hh < 3 {
+            return Err(VmafError::InvalidArg("invalid ADM GPU plane size".into()));
+        }
+
+        // Exact Watson (1997) `dwt_quant_step` reciprocals for scale 0 (Y, 1080p, 3H).
+        let r_dvr = 3.0 * 1080.0 * std::f64::consts::PI / 180.0;
+        let rf = |theta: usize, amp: f64, g: f64| -> f32 {
+            let temp = (2.0 * 0.401 * g / r_dvr).log10();
+            let q = 2.0 * 0.495 * 10.0_f64.powf(0.466 * temp * temp) / amp;
+            let _ = theta;
+            (1.0 / q) as f32
+        };
+        let rf_hv = rf(1, 0.67234, 1.0);
+        let rf_d = rf(2, 0.72709, 0.534);
+
+        let mk_init = |label: &str, data: &[f32]| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(data),
+                usage: wgpu::BufferUsages::STORAGE,
+            })
+        };
+        let mk_empty = |label: &str, bytes: u64| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            })
+        };
+
+        let b_ref = mk_init("adm-ref", ref_f32);
+        let b_dis = mk_init("adm-dis", dist_f32);
+        let h_bytes = (hw * height) as u64 * 4;
+        let s_bytes = sub_len as u64 * 4;
+        let v4_bytes = sub_len as u64 * 16;
+
+        let b_lo = mk_empty("adm-lo", h_bytes);
+        let b_hi = mk_empty("adm-hi", h_bytes);
+        let b_rv = mk_empty("adm-rv", s_bytes);
+        let b_rh = mk_empty("adm-rh", s_bytes);
+        let b_rd = mk_empty("adm-rd", s_bytes);
+        let b_dv = mk_empty("adm-dv", s_bytes);
+        let b_dh = mk_empty("adm-dh", s_bytes);
+        let b_dd = mk_empty("adm-dd", s_bytes);
+        let b_dec_r = mk_empty("adm-dec-r", v4_bytes);
+        let b_csf_a = mk_empty("adm-csf-a", v4_bytes);
+
+        let h_dims = AdmDwtDims { a: width as u32, b: height as u32, c: hw as u32, _pad: 0 };
+        let v_dims = AdmDwtDims { a: hw as u32, b: height as u32, c: hh as u32, _pad: 0 };
+        let h_dims_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("adm-h-dims"),
+            contents: bytemuck::bytes_of(&h_dims),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let v_dims_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("adm-v-dims"),
+            contents: bytemuck::bytes_of(&v_dims),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("adm-enc"),
+        });
+
+        let dh_layout = self.adm_dwt_h_pipeline.get_bind_group_layout(0);
+        let dv_layout = self.adm_dwt_v_pipeline.get_bind_group_layout(0);
+        let gh_x = (hw as u32).div_ceil(16);
+        let gh_y = (height as u32).div_ceil(16);
+        let gv_y = (hh as u32).div_ceil(16);
+
+        for (src, bv, bh, bd) in [(&b_ref, &b_rv, &b_rh, &b_rd), (&b_dis, &b_dv, &b_dh, &b_dd)] {
+            let bg_h = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("adm-bg-h"),
+                layout: &dh_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: h_dims_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: src.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: b_lo.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: b_hi.as_entire_binding() },
+                ],
+            });
+            let bg_v = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("adm-bg-v"),
+                layout: &dv_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: v_dims_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: b_lo.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: b_hi.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: bv.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: bh.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: bd.as_entire_binding() },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.adm_dwt_h_pipeline);
+            pass.set_bind_group(0, &bg_h, &[]);
+            pass.dispatch_workgroups(gh_x, gh_y, 1);
+            pass.set_pipeline(&self.adm_dwt_v_pipeline);
+            pass.set_bind_group(0, &bg_v, &[]);
+            pass.dispatch_workgroups(gh_x, gv_y, 1);
+        }
+
+        let dec_params = AdmDecoupleParams {
+            len: sub_len as u32,
+            gain_limit: gain_limit.max(1.0),
+            rf_hv,
+            rf_d,
+        };
+        let dec_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("adm-dec-p"),
+            contents: bytemuck::bytes_of(&dec_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let bg_dec = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("adm-bg-dec"),
+            layout: &self.adm_decouple_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: dec_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b_rh.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: b_rv.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: b_rd.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: b_dh.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: b_dv.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: b_dd.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 7, resource: b_dec_r.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 8, resource: b_csf_a.as_entire_binding() },
+            ],
+        });
+
+        let left = (hw as f64 * 0.1 - 0.5).floor().max(1.0) as u32;
+        let top = (hh as f64 * 0.1 - 0.5).floor().max(1.0) as u32;
+        let right = (hw as i32 - left as i32).min(hw as i32 - 1).max(left as i32) as u32;
+        let bottom = (hh as i32 - top as i32).min(hh as i32 - 1).max(top as i32) as u32;
+
+        let cm_params = AdmCmParams {
+            bw: hw as u32,
+            bh: hh as u32,
+            rf_hv,
+            rf_d,
+            left,
+            right,
+            top,
+            bottom,
+        };
+        let cm_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("adm-cm-p"),
+            contents: bytemuck::bytes_of(&cm_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let num_groups = sub_len.div_ceil(256) as u32;
+        let out_bytes = (num_groups as u64) * 8;
+        let out_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("adm-out"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("adm-rb"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_cm = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("adm-bg-cm"),
+            layout: &self.adm_cm_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: cm_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b_rh.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: b_rv.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: b_rd.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: b_dec_r.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: b_csf_a.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: out_buf.as_entire_binding() },
+            ],
+        });
+
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.adm_decouple_pipeline);
+            pass.set_bind_group(0, &bg_dec, &[]);
+            pass.dispatch_workgroups(num_groups, 1, 1);
+            pass.set_pipeline(&self.adm_cm_pipeline);
+            pass.set_bind_group(0, &bg_cm, &[]);
+            pass.dispatch_workgroups(num_groups, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&out_buf, 0, &readback, 0, out_bytes);
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| VmafError::Io(e.to_string()))?
+            .map_err(|e| VmafError::Io(e.to_string()))?;
+
+        let data = slice.get_mapped_range();
+        let pairs: &[[f32; 2]] = bytemuck::cast_slice(&data);
+        let mut n3 = 0.0f64;
+        let mut d3 = 0.0f64;
+        for &[n, d] in pairs {
+            n3 += n as f64;
+            d3 += d as f64;
+        }
+        drop(data);
+        readback.unmap();
+        let n_s = n3.cbrt();
+        let d_s = d3.cbrt();
+        Ok(if d_s <= 1e-12 { 1.0 } else { (n_s / d_s).clamp(0.0, 1.0) })
+    }
+
     /// Execute the 2-pass exact 5-tap separable Motion blur on GPU.
     /// Set `upload = false` and `readback_out = false` to measure pure GPU kernel throughput.
     pub fn run_motion_blur(
@@ -820,6 +1106,10 @@ mod tests {
             shaders::CAMBI_HEATMAP_WGSL,
             shaders::VIF_BLUR_F32_WGSL,
             shaders::VIF_REDUCE_WGSL,
+            shaders::ADM_DWT2_H_WGSL,
+            shaders::ADM_DWT2_V_WGSL,
+            shaders::ADM_DECOUPLE_CSF_WGSL,
+            shaders::ADM_CM_REDUCE_WGSL,
         ] {
             assert!(s.contains("@compute"));
             assert!(s.contains("fn main"));
