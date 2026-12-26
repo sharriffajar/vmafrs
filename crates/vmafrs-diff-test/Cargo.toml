@@ -1,0 +1,16 @@
+[package]
+name = "vmafrs-diff-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Differential test and benchmark harness for vmafrs"
+
+[[bin]]
+name = "vmafrs-diff-test"
+path = "src/main.rs"
+
+[dependencies]
+vmafrs-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

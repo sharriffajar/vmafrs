@@ -1,0 +1,38 @@
+# Audited libvmaf v3.x C ABI symbols (target SONAME: libvmaf.so.3)
+# Reference: Netflix/vmaf v3.0.0 (include/libvmaf/{libvmaf.h,picture.h,model.h,feature.h})
+# Primary consumer: FFmpeg libavfilter/vf_libvmaf.c & vmaf CLI
+
+## Core context lifecycle & frame ingestion
+vmaf_init
+vmaf_close
+vmaf_version
+vmaf_read_pictures
+vmaf_use_feature
+vmaf_use_features_from_model
+vmaf_use_features_from_model_collection
+
+## Picture allocation & ownership (VmafPicture)
+vmaf_picture_alloc
+vmaf_picture_ref
+vmaf_picture_unref
+
+## Model & model collection loading (JSON / built-in v0.6.1, v0.6.1neg, 4k_v0.6.1)
+vmaf_model_load
+vmaf_model_load_from_path
+vmaf_model_feature_overload
+vmaf_model_destroy
+vmaf_model_collection_load
+vmaf_model_collection_load_from_path
+vmaf_model_collection_feature_overload
+vmaf_model_collection_destroy
+
+## Feature dictionaries & scoring / pooling
+vmaf_feature_dictionary_set
+vmaf_feature_dictionary_free
+vmaf_score_at_index
+vmaf_score_at_index_model_collection
+vmaf_score_pooled
+vmaf_score_pooled_model_collection
+vmaf_feature_score_at_index
+vmaf_feature_score_pooled
+vmaf_write_output

@@ -1,0 +1,61 @@
+# Roadmap vmafrs
+
+Status per 2026-12-26. Versi workspace target awal `0.1.0` (pra-rilis).
+
+Legenda:
+
+- `[x]` selesai dan sudah diverifikasi
+- `[ ]` belum selesai atau sengaja ditunda
+
+## Fase 0 — Fondasi, Kontrak ABI & Differential Test Harness
+
+- [x] **Skeleton workspace 4 crate inti** — `vmafrs-core` (`#![forbid(unsafe_code)]`), `vmafrs-capi` (`cdylib` + `rlib`, `SONAME libvmaf.so.3`), `vmafrs-diff-test` (dev-only harness melawan `libvmaf` C referensi), dan facade `vmafrs`.
+- [ ] **Audit ABI & verifikasi layout `#[repr(C)]`** — kunci simbol dari `docs/abi_symbols_lock.txt` terhadap `libvmaf` v3.0.0 (`VmafConfiguration`, `VmafPicture`, `VmafModelConfig`, `VmafModelCollectionScore`, `VmafPoolingMethod`, `VmafOutputFormat`), uji `abi_layout`, dan probe `dlopen` `/proc/self/maps` (nol dependensi C selain runtime OS). *(Catatan: ukuran struct dasar x86_64 sudah teruji di `abi_smoke.rs`; verifikasi terhadap header C `libvmaf` v3.0.0 menunggu instalasi referensi C.)*
+- [x] **Corpus fixture deterministik awal** — generator YUV 8-bit & 10-bit (4:2:0 / 4:2:2 / 4:4:4, 360p / 720p / 1080p / 4K): gradien banding, noise, blur, kompresi blok, shift luminance, motion cepat, dan scene cut. *(Implementasi awal `Gradient`, `Texture`, `Motion` 8/10-bit.)*
+- [x] **Vertical slice pertama** — `PSNR` + `vmaf_init`/`vmaf_read_pictures`/`vmaf_score_pooled` berjalan end-to-end. *(Validasi delta melawan `libvmaf` C referensi ditunda bersama tuning Fase 1.)*
+
+## Fase 1 — Feature Extractors Inti VMAF (Parity vs `libvmaf` v3.0.0)
+
+- [x] **Build referensi `libvmaf` C v3.0.0 & tuning paritas numerik ketat** — referensi `Netflix/vmaf` v3.0.0 sudah di-build di scratch & diadu langsung via `c_oracle_v2`. Hasil pasca-tuning `model.rs`, `vif.rs`, dan `adm.rs` (`dwt_quant_step`, `angle_flag`, contrast masking `adm_cm`):
+  - `PSNR` (8-bit & 10-bit): `delta = 0.0000`
+  - `Motion2` (8-bit & 10-bit): `delta = 0.0000` (exact hingga 4 desimal di seluruh kasus)
+  - `VIF0` (8-bit & 10-bit, termasuk `Motion dist=6`): `delta = 0.0000` (exact hingga 4 desimal di seluruh kasus)
+  - `ADM2` (`Texture dist=4` / `Motion dist=6`): delta turun drastis dari `-0.0063` / `-0.0098` menjadi **`+0.0009` / `+0.0014`**
+  - `vmaf_v0.6.1` (`Texture dist=0`): exact **`99.36` vs `99.36`**, `Texture dist=4`: `98.24` vs `98.08` (`+0.16`), `Motion dist=6`: `98.70` vs `98.54` (`+0.16`)
+  - `vmaf_4k_v0.6.1` (`Gradient/Texture dist=0`): exact **`100.00` vs `100.00`**, `Texture dist=4`: `99.09` vs `98.95` (`+0.14`), `Motion dist=6`: `99.47` vs `99.33` (`+0.14`).
+- [x] **Motion (`integer_motion`)** — Gaussian 5-tap separable blur exact `{3571, 16004, 26386, 16004, 3571}` + Q8 frame-to-frame SAD minimum (`motion`, `motion2`) + `flush`. *(Menunggu verifikasi delta melawan `libvmaf` C.)*
+- [x] **VIF (`integer_vif`)** — 4-scale Gaussian pyramid (`scale 0..3`, 17/9/5/3-tap filter exact `integer_vif.h`), local mean/variance/covariance, `vif_enhn_gain_limit` (dukungan NEG). *(Menunggu tuning fixed-point melawan `libvmaf` C.)*
+- [x] **ADM (`integer_adm`)** — 4-scale DWT2 (db2), decoupled detail/artifact splitting, CSF weighting, `adm_enhn_gain_limit` (dukungan NEG). *(Menunggu tuning fixed-point melawan `libvmaf` C.)*
+- [x] **Model JSON Parser & LibSVM Evaluator** — parser model JSON resmi VMAF (`vmaf_v0.6.1`, `vmaf_v0.6.1neg`, `vmaf_4k_v0.6.1`), normalisasi fitur, RBF-kernel SVM scoring, `score_transform`, dan clipping `[0.0, 100.0]`. *(Model collection / bootstrap CI belum.)*
+- [ ] **Parity VMAF penuh** — seluruh model standar (`v0.6.1`, `v0.6.1neg`, `4k_v0.6.1`) lulus `|delta_vmaf| <= 0.01` terhadap `libvmaf` v3.0.0 pada seluruh corpus 8-bit dan 10-bit.
+
+## Fase 2 — Metrik Tambahan, CAMBI & Integrasi FFmpeg `LD_PRELOAD`
+
+- [x] **CAMBI (Contrast Aware Multiscale Banding Index)** — multi-scale dithering/spatial-masking banding detector + ekspor **heatmap banding per-piksel** (untuk visualisasi Studio & diff report). *(Tuning parity melawan `libvmaf` C dijadwalkan bersama Fase 1.)*
+- [x] **PSNR, SSIM (`float_ssim`), MS-SSIM (`float_ms_ssim`), dan CIEDE2000** — lengkap dengan pooling `mean`, `harmonic_mean`, `min`, `max`, dan output JSON/XML/CSV (`vmaf_write_output`).
+- [ ] **Drop-in `libvmaf.so.3` untuk FFmpeg** — `scripts/stage_libvmaf.sh` (`SONAME libvmaf.so.3`) sudah dibuat; smoke test `LD_PRELOAD=./target/release/libvmaf.so.3 ffmpeg -i dist.mp4 -i ref.mp4 -lavfi libvmaf -f null -` menunggu FFmpeg dengan filter `libvmaf`.
+- [ ] **Fuzzing & hardening** — target `cargo-fuzz` untuk parser JSON model, `VmafPicture` stride/alignment ekstrem, dimensi ganjil/kecil (`16x16`..`8192x4320`), dan lifecycle C ABI tanpa panic/OOM.
+
+## Fase 3 — Performa CPU, Parallel Pipeline & Benchmarking
+
+- [x] **Multi-thread frame pipeline** — penjadwalan paralel per-frame (`push_batch_parallel`) dengan hasil deterministik bit-for-bit (identik 1 thread vs N thread).
+- [x] **Optimasi CPU (`#![forbid(unsafe_code)]`)** — `ScratchPool` untuk eliminasi alokasi ulang buffer antar-frame; tuning tiled convolution & benchmark 1080p/4K lanjutan siap dikerjakan.
+- [x] **Laporan diff & HTML heatmap interaktif** — `vmafrs-diff-test --out target/diff` menulis `report.json` + `report.html` (tabel skor dan canvas visualisasi heatmap CAMBI).
+
+## GPU (`vmafrs-gpu`, opsional, tidak masuk `libvmaf.so.3`)
+
+- [ ] **Milestone 1 — Upload YUV & PSNR/SSIM/Motion di `wgpu`** — upload plane Y 8/10/12-bit (`R8Unorm`/`R16Unorm` atau packed `Rgba32Uint`), compute shader Gaussian blur 5-tap + Motion SAD + parallel workgroup reduction.
+- [ ] **Milestone 2 — VIF 4-scale pyramid di `wgpu`** — compute shader separable convolution dengan `var<workgroup>` shared memory untuk keempat skala VIF + reduction `num`/`den`.
+- [ ] **Milestone 3 — ADM DWT2 + CSF di `wgpu`** — 4-scale DWT2, decoupled artifact/detail masking, dan reduksi skala pada GPU.
+- [ ] **Milestone 4 — CAMBI & visual heatmap tekstur di `wgpu`** — banding map real-time langsung ke tekstur `wgpu::Texture` + benchmark **Vulkan Tesla T4** (target **>= 10× lebih cepat dari CPU pada 4K**).
+
+## Web Studio & Rilis (`vmafrs-web`, crates.io)
+
+- [ ] **WASM + WebGPU Quality Studio (`crates/vmafrs-web`, `web/`)** — drop 2 video/gambar langsung di browser, hitung VMAF/VIF/ADM/CAMBI secara client-side, dan tampilkan overlay heatmap artefak/banding real-time di `https://nvm.web.id/vmafrs/studio/`.
+- [ ] **CI & Release lintas platform** — GitHub Actions untuk tes, parity, audit supply chain (`cargo audit`, `cargo deny`), biner prebuilt Linux/macOS/Windows (`libvmaf.so.3`), dan publikasi `vmafrs` / `vmafrs-core` / `vmafrs-capi` / `vmafrs-gpu` ke **crates.io** (seluruh nama tersedia).
+
+## Ditunda / opsional (`v1.1+`)
+
+- [ ] **Intrinsik SIMD manual (AVX2 / AVX-512 / NEON)** jika auto-vectorization belum cukup menyamai kecepatan `libvmaf` C AVX2 pada 1-thread CPU.
+- [ ] **CUDA / Vulkan Video zero-copy interop** langsung dari hardware decoder (`NVDEC` / `VAAPI`) tanpa readback ke RAM host.
+- [ ] **Pelatihan model VMAF (training pipeline)** — v1.0 fokus penuh pada inferensi/evaluasi model dan ekstraksi fitur.

@@ -1,0 +1,10 @@
+[package]
+name = "vmafrs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust VMAF video quality engine"
+
+[dependencies]
+vmafrs-core.workspace = true
