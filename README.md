@@ -53,6 +53,15 @@ Verified on the deterministic 8-bit and 10-bit synthetic corpus (`128×72×4` fr
 
 `readelf -d target/release/libvmaf.so.3` reports `SONAME [libvmaf.so.3]` and only standard OS runtime libraries (`libgcc_s.so.1`, `libm.so.6`, `libc.so.6`, `ld-linux-x86-64.so.2`).
 
+## Real GPU Benchmarks (Vulkan Tesla T4)
+
+Measured via `./scripts/colab_t4_verify.sh` on a real NVIDIA Tesla T4 (driver `580.82.07`, `wgpu 29.0.4`):
+
+| Workload (4K `3840×2160` 8-bit) | CPU | GPU (upload) | GPU (resident) | Speedup vs CPU | Parity |
+| --- | ---: | ---: | ---: | ---: | --- |
+| **PSNR** | `13.37 ms` | `8.69 ms` (`1.5×`) | **`1.02 ms`** | **`13.1×`** | `delta = 0.00000000` |
+| **Motion Blur 5-tap separable** | `82.83 ms` | — | **`2.10 ms`** | **`39.5×`** | `max_diff = 0` (bit-exact) |
+
 ## License
 
 Dual-licensed under [MIT](https://opensource.org/licenses/MIT) or [Apache-2.0](https://opensource.org/licenses/Apache-2.0).

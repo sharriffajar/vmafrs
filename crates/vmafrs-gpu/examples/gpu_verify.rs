@@ -1,7 +1,7 @@
 use std::time::Instant;
 use vmafrs_core::{
-    blur_luma_q8, compute_cambi, compute_psnr, generate_corpus_pair, CambiConfig, FixtureKind,
-    PixelFormat,
+    blur_luma_q8, compute_cambi, compute_psnr, compute_vif, generate_corpus_pair, CambiConfig,
+    FixtureKind, PixelFormat, DEFAULT_VIF_ENHN_GAIN_LIMIT,
 };
 use vmafrs_gpu::GpuContext;
 
@@ -71,7 +71,27 @@ fn main() {
     );
     assert_eq!(max_diff, 0, "GPU Motion blur must be bit-exact vs CPU");
 
-    // 3. CAMBI heatmap sanity
+    // 3. 1080p VIF scale 0 parity & benchmark (CPU vs GPU)
+    let p1080 = generate_corpus_pair(FixtureKind::Texture, PixelFormat::Yuv420p, 1920, 1080, 8, 1, 4);
+    let r1080 = &p1080[0].0;
+    let d1080 = &p1080[0].1;
+    let r_f32: Vec<f32> = r1080.y.iter().map(|&v| v as f32).collect();
+    let d_f32: Vec<f32> = d1080.y.iter().map(|&v| v as f32).collect();
+    let t_v_cpu = Instant::now();
+    let cpu_vif0 = compute_vif(r1080, d1080, DEFAULT_VIF_ENHN_GAIN_LIMIT).unwrap().scale[0];
+    let cpu_vif_ms = t_v_cpu.elapsed().as_secs_f64() * 1000.0;
+    let t_v_gpu = Instant::now();
+    let gpu_vif0 = gpu
+        .compute_vif_scale_gpu(&r_f32, &d_f32, 1920, 1080, 0, DEFAULT_VIF_ENHN_GAIN_LIMIT as f32)
+        .unwrap();
+    let gpu_vif_ms = t_v_gpu.elapsed().as_secs_f64() * 1000.0;
+    let vif_delta = (cpu_vif0 - gpu_vif0).abs();
+    println!(
+        "[1080p 8-bit VIF scale0] CPU={cpu_vif0:.6} ({cpu_vif_ms:.2}ms) | GPU={gpu_vif0:.6} ({gpu_vif_ms:.2}ms) | delta={vif_delta:.6}"
+    );
+    assert!(vif_delta < 1e-3, "VIF scale0 GPU/CPU mismatch: {vif_delta}");
+
+    // 4. CAMBI heatmap sanity
     let grad = generate_corpus_pair(FixtureKind::Gradient, PixelFormat::Yuv420p, 1280, 720, 8, 1, 0);
     let t_hm = Instant::now();
     let hm_gpu = gpu.compute_cambi_heatmap(&grad[0].0).unwrap();

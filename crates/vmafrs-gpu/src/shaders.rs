@@ -151,3 +151,157 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     heatmap[idx] = score;
 }
 "#;
+
+/// Separable 1D Gaussian blur (`f32`) for VIF 4-scale pyramid (supports 17/9/5/3-tap filters).
+pub const VIF_BLUR_F32_WGSL: &str = r#"
+struct Params {
+    width: u32,
+    height: u32,
+    horizontal: u32,
+    scale: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> src: array<f32>;
+@group(0) @binding(2) var<storage, read_write> dst: array<f32>;
+
+fn reflect_idx(idx: i32, len: i32) -> i32 {
+    if (len <= 1) {
+        return 0;
+    }
+    var i = idx;
+    while (i < 0 || i >= len) {
+        if (i < 0) {
+            i = -i - 1;
+        } else {
+            i = 2 * len - i - 1;
+        }
+    }
+    return i;
+}
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= params.width || gid.y >= params.height) {
+        return;
+    }
+    // Exact normalized weights derived from `integer_vif.h` `vif_filter1d_table`.
+    var w17 = array<f32, 17>(
+        0.00746155, 0.01426697, 0.02502441, 0.04028320, 0.05944824, 0.08047485,
+        0.09989929, 0.11375427, 0.11877441, 0.11375427, 0.09989929, 0.08047485,
+        0.05944824, 0.04028320, 0.02502441, 0.01426697, 0.00746155
+    );
+    var w9 = array<f32, 9>(
+        0.01898188, 0.05589275, 0.12092743, 0.19211417, 0.22418753,
+        0.19211417, 0.12092743, 0.05589275, 0.01898188
+    );
+    var w5 = array<f32, 5>(0.05448868, 0.24420134, 0.40261995, 0.24420134, 0.05448868);
+    var w3 = array<f32, 3>(0.16638184, 0.66723633, 0.16638184);
+
+    let width = i32(params.width);
+    let height = i32(params.height);
+    var acc: f32 = 0.0;
+
+    if (params.scale == 0u) {
+        for (var k: i32 = 0; k < 17; k = k + 1) {
+            var sx = i32(gid.x);
+            var sy = i32(gid.y);
+            if (params.horizontal != 0u) { sx = reflect_idx(sx + k - 8, width); }
+            else { sy = reflect_idx(sy + k - 8, height); }
+            acc = acc + src[u32(sy) * params.width + u32(sx)] * w17[k];
+        }
+    } else if (params.scale == 1u) {
+        for (var k: i32 = 0; k < 9; k = k + 1) {
+            var sx = i32(gid.x);
+            var sy = i32(gid.y);
+            if (params.horizontal != 0u) { sx = reflect_idx(sx + k - 4, width); }
+            else { sy = reflect_idx(sy + k - 4, height); }
+            acc = acc + src[u32(sy) * params.width + u32(sx)] * w9[k];
+        }
+    } else if (params.scale == 2u) {
+        for (var k: i32 = 0; k < 5; k = k + 1) {
+            var sx = i32(gid.x);
+            var sy = i32(gid.y);
+            if (params.horizontal != 0u) { sx = reflect_idx(sx + k - 2, width); }
+            else { sy = reflect_idx(sy + k - 2, height); }
+            acc = acc + src[u32(sy) * params.width + u32(sx)] * w5[k];
+        }
+    } else {
+        for (var k: i32 = 0; k < 3; k = k + 1) {
+            var sx = i32(gid.x);
+            var sy = i32(gid.y);
+            if (params.horizontal != 0u) { sx = reflect_idx(sx + k - 1, width); }
+            else { sy = reflect_idx(sy + k - 1, height); }
+            acc = acc + src[u32(sy) * params.width + u32(sx)] * w3[k];
+        }
+    }
+
+    dst[gid.y * params.width + gid.x] = acc;
+}
+"#;
+
+/// Parallel workgroup reduction computing VIF numerator and denominator sums.
+/// Includes the exact flat-region non-log branch (`sigma1_sq < 2.0`) from `integer_vif.c`.
+pub const VIF_REDUCE_WGSL: &str = r#"
+struct Params {
+    len: u32,
+    gain_limit: f32,
+    sigma_nsq: f32,
+    _pad: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> mu1: array<f32>;
+@group(0) @binding(2) var<storage, read> mu2: array<f32>;
+@group(0) @binding(3) var<storage, read> s1_sq_raw: array<f32>;
+@group(0) @binding(4) var<storage, read> s2_sq_raw: array<f32>;
+@group(0) @binding(5) var<storage, read> s12_raw: array<f32>;
+@group(0) @binding(6) var<storage, read_write> out_num_den: array<vec2<f32>>;
+
+var<workgroup> shared_nd: array<vec2<f32>, 256>;
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(global_invocation_id) gid: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+    @builtin(workgroup_id) wid: vec3<u32>,
+) {
+    let idx = gid.x;
+    var num: f32 = 0.0;
+    var den: f32 = 0.0;
+    if (idx < params.len) {
+        let m1 = mu1[idx];
+        let m2 = mu2[idx];
+        let sigma1_sq = s1_sq_raw[idx] - m1 * m1;
+        let sigma2_sq = max(s2_sq_raw[idx] - m2 * m2, 0.0);
+        let sigma12 = s12_raw[idx] - m1 * m2;
+        if (sigma1_sq >= params.sigma_nsq) {
+            den = log2(1.0 + sigma1_sq / params.sigma_nsq);
+            if (sigma12 > 0.0 && sigma2_sq > 0.0) {
+                var g = sigma12 / (sigma1_sq + 1e-10);
+                let sv_sq = max(sigma2_sq - g * sigma12, 0.0);
+                g = min(g, params.gain_limit);
+                num = log2(1.0 + g * g * sigma1_sq / (sv_sq + params.sigma_nsq));
+            }
+        } else {
+            num = 1.0 - sigma2_sq / 65025.0;
+            den = 1.0;
+        }
+    }
+    shared_nd[lid.x] = vec2<f32>(num, den);
+    workgroupBarrier();
+
+    var stride: u32 = 128u;
+    while (stride > 0u) {
+        if (lid.x < stride) {
+            shared_nd[lid.x] = shared_nd[lid.x] + shared_nd[lid.x + stride];
+        }
+        workgroupBarrier();
+        stride = stride >> 1u;
+    }
+
+    if (lid.x == 0u) {
+        out_num_den[wid.x] = shared_nd[0];
+    }
+}
+"#;

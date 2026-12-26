@@ -53,13 +53,31 @@ pub struct MotionBlurSession {
     height: usize,
     len_bytes: u64,
     src_buf: wgpu::Buffer,
-    tmp_buf: wgpu::Buffer,
+    _tmp_buf: wgpu::Buffer,
     dst_buf: wgpu::Buffer,
     readback: wgpu::Buffer,
     dims_y_buf: wgpu::Buffer,
     dims_x_buf: wgpu::Buffer,
     bg_y: wgpu::BindGroup,
     bg_x: wgpu::BindGroup,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct VifBlurParams {
+    width: u32,
+    height: u32,
+    horizontal: u32,
+    scale: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct VifReduceParams {
+    len: u32,
+    gain_limit: f32,
+    sigma_nsq: f32,
+    _pad: u32,
 }
 
 /// Active `wgpu` device and queue handle.
@@ -69,6 +87,8 @@ pub struct GpuContext {
     psnr_pipeline: wgpu::ComputePipeline,
     cambi_pipeline: wgpu::ComputePipeline,
     motion_pipeline: wgpu::ComputePipeline,
+    vif_blur_pipeline: wgpu::ComputePipeline,
+    vif_reduce_pipeline: wgpu::ComputePipeline,
     adapter_name: String,
 }
 
@@ -141,12 +161,40 @@ impl GpuContext {
             cache: None,
         });
 
+        let vif_blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vmafrs-vif-blur"),
+            source: wgpu::ShaderSource::Wgsl(shaders::VIF_BLUR_F32_WGSL.into()),
+        });
+        let vif_blur_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vmafrs-vif-blur-pipeline"),
+            layout: None,
+            module: &vif_blur_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let vif_reduce_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vmafrs-vif-reduce"),
+            source: wgpu::ShaderSource::Wgsl(shaders::VIF_REDUCE_WGSL.into()),
+        });
+        let vif_reduce_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("vmafrs-vif-reduce-pipeline"),
+            layout: None,
+            module: &vif_reduce_shader,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
         Ok(Self {
             device,
             queue,
             psnr_pipeline,
             cambi_pipeline,
             motion_pipeline,
+            vif_blur_pipeline,
+            vif_reduce_pipeline,
             adapter_name,
         })
     }
@@ -341,7 +389,7 @@ impl GpuContext {
             height,
             len_bytes,
             src_buf,
-            tmp_buf,
+            _tmp_buf: tmp_buf,
             dst_buf,
             readback,
             dims_y_buf,
@@ -349,6 +397,170 @@ impl GpuContext {
             bg_y,
             bg_x,
         }
+    }
+
+    /// Compute single-scale VIF score on GPU (`scale` in `0..4`, supporting 17/9/5/3-tap filters).
+    pub fn compute_vif_scale_gpu(
+        &self,
+        ref_f32: &[f32],
+        dist_f32: &[f32],
+        width: usize,
+        height: usize,
+        scale: u32,
+        gain_limit: f32,
+    ) -> Result<f64> {
+        let len = width * height;
+        if ref_f32.len() != len || dist_f32.len() != len {
+            return Err(VmafError::InvalidArg("vif plane size mismatch".into()));
+        }
+        let bytes = (len as u64) * 4;
+        let mk_buf = |label: &str, data: Option<&[f32]>| match data {
+            Some(d) => self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(d),
+                usage: wgpu::BufferUsages::STORAGE,
+            }),
+            None => self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            }),
+        };
+
+        let ref_sq: Vec<f32> = ref_f32.iter().map(|&v| v * v).collect();
+        let dist_sq: Vec<f32> = dist_f32.iter().map(|&v| v * v).collect();
+        let ref_dist: Vec<f32> = ref_f32.iter().zip(dist_f32).map(|(&r, &d)| r * d).collect();
+
+        let b_ref = mk_buf("vif-ref", Some(ref_f32));
+        let b_dis = mk_buf("vif-dis", Some(dist_f32));
+        let b_rsq = mk_buf("vif-rsq", Some(&ref_sq));
+        let b_dsq = mk_buf("vif-dsq", Some(&dist_sq));
+        let b_rd = mk_buf("vif-rd", Some(&ref_dist));
+        let b_tmp = mk_buf("vif-tmp", None);
+
+        let b_mu1 = mk_buf("vif-mu1", None);
+        let b_mu2 = mk_buf("vif-mu2", None);
+        let b_s1 = mk_buf("vif-s1", None);
+        let b_s2 = mk_buf("vif-s2", None);
+        let b_s12 = mk_buf("vif-s12", None);
+
+        let h_params = VifBlurParams { width: width as u32, height: height as u32, horizontal: 1, scale };
+        let v_params = VifBlurParams { width: width as u32, height: height as u32, horizontal: 0, scale };
+        let h_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("vif-h-params"),
+            contents: bytemuck::bytes_of(&h_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let v_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("vif-v-params"),
+            contents: bytemuck::bytes_of(&v_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+
+        let blur_layout = self.vif_blur_pipeline.get_bind_group_layout(0);
+        let gx = (width as u32).div_ceil(16);
+        let gy = (height as u32).div_ceil(16);
+
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("vif-enc"),
+        });
+
+        for (src, dst) in [(&b_ref, &b_mu1), (&b_dis, &b_mu2), (&b_rsq, &b_s1), (&b_dsq, &b_s2), (&b_rd, &b_s12)] {
+            let bg_h = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vif-bg-h"),
+                layout: &blur_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: h_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: src.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: b_tmp.as_entire_binding() },
+                ],
+            });
+            let bg_v = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vif-bg-v"),
+                layout: &blur_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: v_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: b_tmp.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: dst.as_entire_binding() },
+                ],
+            });
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.vif_blur_pipeline);
+            pass.set_bind_group(0, &bg_h, &[]);
+            pass.dispatch_workgroups(gx, gy, 1);
+            pass.set_bind_group(0, &bg_v, &[]);
+            pass.dispatch_workgroups(gx, gy, 1);
+        }
+
+        let num_groups = len.div_ceil(256) as u32;
+        let out_bytes = (num_groups as u64) * 8;
+        let r_params = VifReduceParams {
+            len: len as u32,
+            gain_limit: gain_limit.max(1.0),
+            sigma_nsq: 2.0,
+            _pad: 0,
+        };
+        let r_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("vif-r-params"),
+            contents: bytemuck::bytes_of(&r_params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let out_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vif-nd-out"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vif-nd-readback"),
+            size: out_bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg_r = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vif-bg-r"),
+            layout: &self.vif_reduce_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: r_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: b_mu1.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: b_mu2.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: b_s1.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 4, resource: b_s2.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: b_s12.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: out_buf.as_entire_binding() },
+            ],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.vif_reduce_pipeline);
+            pass.set_bind_group(0, &bg_r, &[]);
+            pass.dispatch_workgroups(num_groups, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&out_buf, 0, &readback, 0, out_bytes);
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv()
+            .map_err(|e| VmafError::Io(e.to_string()))?
+            .map_err(|e| VmafError::Io(e.to_string()))?;
+
+        let data = slice.get_mapped_range();
+        let pairs: &[[f32; 2]] = bytemuck::cast_slice(&data);
+        let mut acc_num = 0.0f64;
+        let mut acc_den = 0.0f64;
+        for &[n, d] in pairs {
+            acc_num += n as f64;
+            acc_den += d as f64;
+        }
+        drop(data);
+        readback.unmap();
+        Ok(if acc_den == 0.0 { 1.0 } else { acc_num / acc_den })
     }
 
     /// Execute the 2-pass exact 5-tap separable Motion blur on GPU.
@@ -606,6 +818,8 @@ mod tests {
             shaders::PSNR_SSE_WGSL,
             shaders::MOTION_BLUR_WGSL,
             shaders::CAMBI_HEATMAP_WGSL,
+            shaders::VIF_BLUR_F32_WGSL,
+            shaders::VIF_REDUCE_WGSL,
         ] {
             assert!(s.contains("@compute"));
             assert!(s.contains("fn main"));
