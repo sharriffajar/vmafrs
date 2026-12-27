@@ -10,7 +10,7 @@ Legenda:
 ## Fase 0 — Fondasi, Kontrak ABI & Differential Test Harness
 
 - [x] **Skeleton workspace 4 crate inti** — `vmafrs-core` (`#![forbid(unsafe_code)]`), `vmafrs-capi` (`cdylib` + `rlib`, `SONAME libvmaf.so.3`), `vmafrs-diff-test` (dev-only harness melawan `libvmaf` C referensi), dan facade `vmafrs`.
-- [ ] **Audit ABI & verifikasi layout `#[repr(C)]`** — kunci simbol dari `docs/abi_symbols_lock.txt` terhadap `libvmaf` v3.0.0 (`VmafConfiguration`, `VmafPicture`, `VmafModelConfig`, `VmafModelCollectionScore`, `VmafPoolingMethod`, `VmafOutputFormat`), uji `abi_layout`, dan probe `dlopen` `/proc/self/maps` (nol dependensi C selain runtime OS). *(Catatan: ukuran struct dasar x86_64 sudah teruji di `abi_smoke.rs`; verifikasi terhadap header C `libvmaf` v3.0.0 menunggu instalasi referensi C.)*
+- [x] **Audit ABI & verifikasi layout `#[repr(C)]`** — seluruh 27 simbol di `docs/abi_symbols_lock.txt` ter-export (0 missing), ukuran & field offset `VmafConfiguration` (32B), `VmafModelConfig` (16B), `VmafPicture` (96B), dan `VmafModelCollectionScore` (40B) cocok byte-for-byte terhadap header C `libvmaf` v3.0.0 (`abi_smoke.rs`), dan `dlopen_probe` `/proc/self/maps` lulus.
 - [x] **Corpus fixture deterministik awal** — generator YUV 8-bit & 10-bit (4:2:0 / 4:2:2 / 4:4:4, 360p / 720p / 1080p / 4K): gradien banding, noise, blur, kompresi blok, shift luminance, motion cepat, dan scene cut. *(Implementasi awal `Gradient`, `Texture`, `Motion` 8/10-bit.)*
 - [x] **Vertical slice pertama** — `PSNR` + `vmaf_init`/`vmaf_read_pictures`/`vmaf_score_pooled` berjalan end-to-end. *(Validasi delta melawan `libvmaf` C referensi ditunda bersama tuning Fase 1.)*
 

@@ -6,6 +6,7 @@
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr};
 use std::ptr;
 use std::slice;
+use std::sync::Arc;
 use vmafrs_core::{
     OutputFormat, Picture, PixelFormat, PoolingMethod, VmafContext as CoreContext,
     VmafModel as CoreModel, VMAF_VERSION,
@@ -55,6 +56,38 @@ pub struct VmafModel {
 
 pub struct VmafFeatureDictionary {
     pairs: Vec<(String, String)>,
+}
+
+pub struct VmafModelCollection {
+    _unused: (),
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct VmafBootstrapCiP95 {
+    pub lo: c_double,
+    pub hi: c_double,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct VmafBootstrapCi {
+    pub p95: VmafBootstrapCiP95,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct VmafBootstrapScore {
+    pub bagging_score: c_double,
+    pub stddev: c_double,
+    pub ci: VmafBootstrapCi,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct VmafModelCollectionScore {
+    pub score_type: c_int,
+    pub bootstrap: VmafBootstrapScore,
 }
 
 struct OwnedPicBuf {
@@ -151,9 +184,21 @@ pub unsafe extern "C" fn vmaf_picture_alloc(
     let bps = if bpc == 8 { 1usize } else { 2usize };
     let y_bytes = (w as usize) * (h as usize) * bps;
     let c_bytes = cw * ch * bps;
-    let mut owned = Box::new(OwnedPicBuf {
+    let mut owned = OwnedPicBuf {
         planes: [vec![0u8; y_bytes], vec![0u8; c_bytes], vec![0u8; c_bytes]],
-    });
+    };
+    let y_ptr = owned.planes[0].as_mut_ptr() as *mut c_void;
+    let u_ptr = if c_bytes > 0 {
+        owned.planes[1].as_mut_ptr() as *mut c_void
+    } else {
+        ptr::null_mut()
+    };
+    let v_ptr = if c_bytes > 0 {
+        owned.planes[2].as_mut_ptr() as *mut c_void
+    } else {
+        ptr::null_mut()
+    };
+    let arc_ptr = Arc::into_raw(Arc::new(owned)) as *mut c_void;
     *pic = VmafPicture {
         pix_fmt,
         bpc,
@@ -164,23 +209,38 @@ pub unsafe extern "C" fn vmaf_picture_alloc(
             (cw * bps) as isize,
             (cw * bps) as isize,
         ],
-        data: [
-            owned.planes[0].as_mut_ptr() as *mut c_void,
-            if c_bytes > 0 {
-                owned.planes[1].as_mut_ptr() as *mut c_void
-            } else {
-                ptr::null_mut()
-            },
-            if c_bytes > 0 {
-                owned.planes[2].as_mut_ptr() as *mut c_void
-            } else {
-                ptr::null_mut()
-            },
-        ],
+        data: [y_ptr, u_ptr, v_ptr],
         ref_ptr: ptr::null_mut(),
-        priv_ptr: Box::into_raw(owned) as *mut c_void,
+        priv_ptr: arc_ptr,
     };
     0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vmaf_picture_ref(dst: *mut VmafPicture, src: *mut VmafPicture) -> c_int {
+    if dst.is_null() || src.is_null() {
+        return EINVAL;
+    }
+    let s = &*src;
+    if !s.priv_ptr.is_null() {
+        let arc = Arc::from_raw(s.priv_ptr as *const OwnedPicBuf);
+        let cloned = Arc::clone(&arc);
+        std::mem::forget(arc);
+        *dst = VmafPicture {
+            pix_fmt: s.pix_fmt,
+            bpc: s.bpc,
+            w: s.w,
+            h: s.h,
+            stride: s.stride,
+            data: s.data,
+            ref_ptr: s.ref_ptr,
+            priv_ptr: Arc::into_raw(cloned) as *mut c_void,
+        };
+        0
+    } else {
+        *dst = *src;
+        0
+    }
 }
 
 #[no_mangle]
@@ -190,7 +250,7 @@ pub unsafe extern "C" fn vmaf_picture_unref(pic: *mut VmafPicture) -> c_int {
     }
     let p = &mut *pic;
     if !p.priv_ptr.is_null() {
-        drop(Box::from_raw(p.priv_ptr as *mut OwnedPicBuf));
+        drop(Arc::from_raw(p.priv_ptr as *const OwnedPicBuf));
         p.priv_ptr = ptr::null_mut();
     }
     p.data = [ptr::null_mut(); 3];
@@ -463,4 +523,82 @@ pub unsafe extern "C" fn vmaf_write_output(
         Ok(()) => 0,
         Err(_) => ENOTSUP,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_model_feature_overload(
+    _model: *mut VmafModel,
+    _feature_name: *const c_char,
+    _opts_dict: *mut VmafFeatureDictionary,
+) -> c_int {
+    ENOTSUP
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_use_features_from_model_collection(
+    _vmaf: *mut VmafContext,
+    _model_collection: *mut VmafModelCollection,
+) -> c_int {
+    ENOTSUP
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_model_collection_load(
+    _model: *mut *mut VmafModel,
+    _model_collection: *mut *mut VmafModelCollection,
+    _cfg: *mut VmafModelConfig,
+    _version: *const c_char,
+) -> c_int {
+    ENOTSUP
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_model_collection_load_from_path(
+    _model: *mut *mut VmafModel,
+    _model_collection: *mut *mut VmafModelCollection,
+    _cfg: *mut VmafModelConfig,
+    _path: *const c_char,
+) -> c_int {
+    ENOTSUP
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_model_collection_feature_overload(
+    _model: *mut VmafModel,
+    _model_collection: *mut *mut VmafModelCollection,
+    _feature_name: *const c_char,
+    _opts_dict: *mut VmafFeatureDictionary,
+) -> c_int {
+    ENOTSUP
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vmaf_model_collection_destroy(
+    model_collection: *mut VmafModelCollection,
+) {
+    if !model_collection.is_null() {
+        drop(Box::from_raw(model_collection));
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_score_at_index_model_collection(
+    _vmaf: *mut VmafContext,
+    _model_collection: *mut VmafModelCollection,
+    _score: *mut VmafModelCollectionScore,
+    _index: c_uint,
+) -> c_int {
+    ENOTSUP
+}
+
+#[no_mangle]
+pub extern "C" fn vmaf_score_pooled_model_collection(
+    _vmaf: *mut VmafContext,
+    _model_collection: *mut VmafModelCollection,
+    _pool_method: c_int,
+    _score: *mut VmafModelCollectionScore,
+    _index_low: c_uint,
+    _index_high: c_uint,
+) -> c_int {
+    ENOTSUP
 }
