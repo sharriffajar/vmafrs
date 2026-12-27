@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: libvmaf.so.3
+            src: target/release/libvmafrs_capi.so
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: libvmaf.3.dylib
+            src: target/release/libvmafrs_capi.dylib
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: vmafrs_capi.dll
+            src: target/release/vmafrs_capi.dll
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build vmafrs-capi (release)
+        run: cargo build --release -p vmafrs-capi
+
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "${{ matrix.src }}" "dist/${{ matrix.artifact }}"
+          tar -czf "vmafrs-${{ matrix.target }}.tar.gz" -C dist .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vmafrs-${{ matrix.target }}
+          path: vmafrs-${{ matrix.target }}.tar.gz
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*.tar.gz
+          generate_release_notes: true

@@ -57,7 +57,7 @@ Legenda:
 ## Web Studio & Rilis (`vmafrs-web`, crates.io)
 
 - [x] **WASM + WebGPU Quality Studio (`crates/vmafrs-web`, `web/`)** — binding `wasm-bindgen` (`analyze_luma_pair_json`) + UI [web/index.html](../web/index.html) dengan preset banding/noise, upload 2 gambar, metrik VMAF/VIF/ADM/SSIM/CAMBI, dan overlay heatmap banding. *(Deploy live ke `nvm.web.id/vmafrs/studio/` menyusul.)*
-- [ ] **CI & Release lintas platform** — GitHub Actions CI (`.github/workflows/ci.yml`: tests, clippy `-D warnings`, ABI probe `SONAME`/`NEEDED`/`dlopen`, optional `vmafrs-gpu`/`vmafrs-web` checks, `cargo-deny`) dan `deny.toml` sudah aktif; biner prebuilt Linux/macOS/Windows (`libvmaf.so.3`) dan publikasi ke **crates.io** menyusul.
+- [x] **CI & Release lintas platform** — GitHub Actions CI (`.github/workflows/ci.yml`: tests, clippy `-D warnings`, ABI probe `SONAME`/`NEEDED`/`dlopen`, `vmafrs-gpu`, `vmafrs-web` `wasm32`, `cargo-deny`), workflow release lintas platform (`.github/workflows/release.yml` Linux/macOS/Windows), metadata crates.io + `cargo publish --dry-run -p vmafrs-core` (`27.8 KiB`) lulus. *(Eksekusi `git tag v0.1.0` dan `cargo publish` tinggal dijalankan dengan token crates.io pemilik repo.)*
 
 ## Ditunda / opsional (`v1.1+`)
 
