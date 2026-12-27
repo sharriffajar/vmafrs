@@ -75,7 +75,14 @@ fn main() {
             );
             let mut model_cells = String::new();
             for model in &models {
-                let score = ctx.score_pooled(model, PoolingMethod::Mean, 0, 3).unwrap();
+                let score = if model.is_neg {
+                    let mut neg_ctx = VmafContext::new();
+                    neg_ctx.use_features_from_model(model).unwrap();
+                    neg_ctx.push_batch_parallel(&pairs, n_threads).unwrap();
+                    neg_ctx.score_pooled(model, PoolingMethod::Mean, 0, 3).unwrap()
+                } else {
+                    ctx.score_pooled(model, PoolingMethod::Mean, 0, 3).unwrap()
+                };
                 let short = model.version.rsplit('/').next().unwrap_or(&model.version);
                 print!(" {short}={score:.2}");
                 model_cells.push_str(&format!("<td>{score:.2}</td>"));

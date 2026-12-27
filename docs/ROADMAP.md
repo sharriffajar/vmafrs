@@ -16,13 +16,14 @@ Legenda:
 
 ## Fase 1 — Feature Extractors Inti VMAF (Parity vs `libvmaf` v3.0.0)
 
-- [x] **Build referensi `libvmaf` C v3.0.0 & tuning paritas numerik ketat** — referensi `Netflix/vmaf` v3.0.0 sudah di-build di scratch & diadu langsung via `c_oracle_v2`. Hasil pasca-tuning `model.rs`, `vif.rs`, dan `adm.rs` (`dwt_quant_step`, `angle_flag`, contrast masking `adm_cm`):
+- [x] **Build referensi `libvmaf` C v3.0.0 & tuning paritas numerik ketat** — referensi `Netflix/vmaf` v3.0.0 sudah di-build di scratch & diadu langsung via `c_oracle_v2`. Hasil pasca-tuning `model.rs`, `vif.rs`, `adm.rs` (`dwt_quant_step`, `angle_flag`, contrast masking `adm_cm`, per-band `cbrt` + `powf_add`, `div_ceil(2)` DWT2), dan konteks NEG terpisah di `vmafrs-diff-test`:
   - `PSNR` (8-bit & 10-bit): `delta = 0.0000`
   - `Motion2` (8-bit & 10-bit): `delta = 0.0000` (exact hingga 4 desimal di seluruh kasus)
   - `VIF0` (8-bit & 10-bit, termasuk `Motion dist=6`): `delta = 0.0000` (exact hingga 4 desimal di seluruh kasus)
-  - `ADM2` (`Texture dist=4` / `Motion dist=6`): delta turun drastis dari `-0.0063` / `-0.0098` menjadi **`+0.0009` / `+0.0014`**
-  - `vmaf_v0.6.1` (`Texture dist=0`): exact **`99.36` vs `99.36`**, `Texture dist=4`: `98.24` vs `98.08` (`+0.16`), `Motion dist=6`: `98.70` vs `98.54` (`+0.16`)
-  - `vmaf_4k_v0.6.1` (`Gradient/Texture dist=0`): exact **`100.00` vs `100.00`**, `Texture dist=4`: `99.09` vs `98.95` (`+0.14`), `Motion dist=6`: `99.47` vs `99.33` (`+0.14`).
+  - `ADM2` (`Texture dist=4` / `Motion dist=6`): `0.9801` vs `0.9835` (`-0.0034`) / `0.9798` vs `0.9829` (`-0.0031`)
+  - `vmaf_v0.6.1`: `Texture dist=0` exact **`99.36` vs `99.36`**, `Texture dist=4` **`97.94` vs `98.08` (`-0.14`)**, `Motion dist=6` **`98.41` vs `98.54` (`-0.13`)**
+  - `vmaf_v0.6.1neg`: `Texture dist=4` **`97.73` vs `97.85` (`-0.12`)**, `Motion dist=6` **`98.15` vs `98.29` (`-0.14`)**
+  - `vmaf_4k_v0.6.1`: `Gradient/Texture dist=0` exact **`100.00` vs `100.00`**, `Texture dist=4` **`98.85` vs `98.95` (`-0.10`)**, `Motion dist=6` **`99.23` vs `99.33` (`-0.10`)**.
 - [x] **Motion (`integer_motion`)** — Gaussian 5-tap separable blur exact `{3571, 16004, 26386, 16004, 3571}` + Q8 frame-to-frame SAD minimum (`motion`, `motion2`) + `flush`. *(Menunggu verifikasi delta melawan `libvmaf` C.)*
 - [x] **VIF (`integer_vif`)** — 4-scale Gaussian pyramid (`scale 0..3`, 17/9/5/3-tap filter exact `integer_vif.h`), local mean/variance/covariance, `vif_enhn_gain_limit` (dukungan NEG). *(Menunggu tuning fixed-point melawan `libvmaf` C.)*
 - [x] **ADM (`integer_adm`)** — 4-scale DWT2 (db2), decoupled detail/artifact splitting, CSF weighting, `adm_enhn_gain_limit` (dukungan NEG). *(Menunggu tuning fixed-point melawan `libvmaf` C.)*

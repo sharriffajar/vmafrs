@@ -55,8 +55,8 @@ struct DwtBands {
 }
 
 fn dwt2_db2(src: &[f64], width: usize, height: usize) -> DwtBands {
-    let hw = width / 2;
-    let hh = height / 2;
+    let hw = width.div_ceil(2);
+    let hh = height.div_ceil(2);
 
     // Horizontal pass with downsampling by 2
     let mut lo_h = vec![0.0f64; hw * height];
@@ -221,8 +221,8 @@ pub fn compute_adm(
         let right = (bw as isize - left as isize).min(bw as isize - 1).max(left as isize) as usize;
         let bottom = (bh as isize - top as isize).min(bh as isize - 1).max(top as isize) as usize;
 
-        let mut acc_num_3 = 0.0f64;
-        let mut acc_den_3 = 0.0f64;
+        let mut acc_num_3 = [0.0f64; 3];
+        let mut acc_den_3 = [0.0f64; 3];
 
         for y in top..bottom {
             for x in left..right {
@@ -248,18 +248,22 @@ pub fn compute_adm(
 
                 for theta in 0..3 {
                     let r_w = (dec_r[theta][idx].abs() * rfactor[theta] - thr).max(0.0);
-                    acc_num_3 += r_w * r_w * r_w;
+                    acc_num_3[theta] += r_w * r_w * r_w;
                 }
 
                 let dh = rb.h[idx].abs() * rfactor[0];
                 let dv = rb.v[idx].abs() * rfactor[1];
                 let dd = rb.d[idx].abs() * rfactor[2];
-                acc_den_3 += dh * dh * dh + dv * dv * dv + dd * dd * dd;
+                acc_den_3[0] += dh * dh * dh;
+                acc_den_3[1] += dv * dv * dv;
+                acc_den_3[2] += dd * dd * dd;
             }
         }
 
-        let n_scale = acc_num_3.cbrt();
-        let d_scale = acc_den_3.cbrt();
+        let roi_area = ((bottom - top) * (right - left)) as f64;
+        let powf_add = (roi_area / 32.0).cbrt();
+        let n_scale = acc_num_3[0].cbrt() + acc_num_3[1].cbrt() + acc_num_3[2].cbrt() + 3.0 * powf_add;
+        let d_scale = acc_den_3[0].cbrt() + acc_den_3[1].cbrt() + acc_den_3[2].cbrt() + 3.0 * powf_add;
         num_scales[s] = n_scale;
         den_scales[s] = d_scale;
         scores[s] = if d_scale <= 1e-12 {
