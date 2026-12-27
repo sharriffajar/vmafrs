@@ -4,10 +4,15 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 rust-version = "1.78"
+repository = "https://github.com/sharriffajar/vmafrs"
+homepage = "https://github.com/sharriffajar/vmafrs"
+readme = "../../README.md"
+keywords = ["vmaf", "video", "wgpu", "gpu", "psnr"]
+categories = ["multimedia::video", "rendering"]
 description = "Optional cross-vendor wgpu compute backend and heatmap exporter for vmafrs"
 
 [dependencies]
-vmafrs-core = { path = "../vmafrs-core" }
+vmafrs-core = { version = "0.1.0", path = "../vmafrs-core" }
 wgpu = "29"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
