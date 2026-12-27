@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>vmafrs Studio: Pure-Rust VMAF &amp; CAMBI Banding Analyzer (WASM)</title>
-  <meta name="description" content="Client-side pure-Rust VMAF, VIF, ADM, SSIM, MS-SSIM, PSNR, and CAMBI banding heatmap analyzer running live via 105 KB WebAssembly." />
+  <meta name="description" content="Client-side pure-Rust VMAF, VIF, ADM, SSIM, MS-SSIM, PSNR, and CAMBI banding heatmap analyzer running live via 105 KB WebAssembly with split-slider compare and drag-and-drop." />
   <meta name="theme-color" content="#070709" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="No Void Mind" />
   <meta property="og:title" content="vmafrs Studio: Pure-Rust VMAF &amp; CAMBI Banding Analyzer (WASM)" />
-  <meta property="og:description" content="Compare reference and distorted frames directly in your browser with pure-Rust WASM quality metrics and per-pixel CAMBI banding heatmaps." />
+  <meta property="og:description" content="Compare reference and distorted frames directly in your browser with pure-Rust WASM quality metrics, split-slider diffing, and per-pixel CAMBI banding heatmaps." />
   <meta property="og:image" content="https://nvm.web.id/vmafrs/assets/og-card.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="vmafrs Studio: Pure-Rust VMAF &amp; CAMBI Banding Analyzer (WASM)" />
@@ -85,7 +85,7 @@
       border-bottom: 1px solid var(--border);
     }
     .topbar-inner {
-      max-width: 1360px;
+      max-width: 1400px;
       margin: 0 auto;
       padding: 10px 24px;
       min-height: 58px;
@@ -145,6 +145,7 @@
       background: var(--surface);
       color: var(--muted);
       text-decoration: none;
+      font-variant-numeric: tabular-nums;
       transition: border-color 0.15s, color 0.15s, background 0.15s;
     }
     a.pill:hover { color: var(--text); border-color: var(--border-hi); background: var(--surface-2); }
@@ -156,12 +157,12 @@
 
     /* Main Studio Layout */
     .studio {
-      max-width: 1360px;
+      max-width: 1400px;
       margin: 0 auto;
-      padding: 22px 24px 52px;
+      padding: 20px 24px 52px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
     }
 
     .controls-bar {
@@ -170,17 +171,23 @@
       border-radius: var(--radius);
       padding: 12px 16px;
       display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .controls-row {
+      display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
     }
+    .spacer { flex: 1; }
 
     .btn, label.file-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      padding: 6px 12px;
+      padding: 6px 11px;
       border-radius: var(--radius-sm);
       border: 1px solid var(--border);
       background: var(--surface-2);
@@ -207,28 +214,72 @@
     }
     input[type="file"] { display: none; }
 
-    .toggle-label {
+    .seg {
+      display: inline-flex;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--dim);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .seg button:hover { color: var(--muted); }
+    .seg button.active {
+      background: var(--surface-2);
+      color: var(--accent-hi);
+      box-shadow: inset 0 0 0 1px rgba(251, 113, 133, 0.34);
+    }
+
+    select.ctrl-select {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 5px 9px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    select.ctrl-select:hover { border-color: var(--border-hi); }
+
+    .inline-ctrl {
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      margin-left: auto;
       font-family: var(--mono);
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--muted);
-      cursor: pointer;
-      user-select: none;
+      padding: 0 4px;
     }
-    .toggle-label input { accent-color: var(--accent); cursor: pointer; }
+    .inline-ctrl input[type="range"] {
+      width: 84px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .inline-ctrl input[type="checkbox"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
 
-    /* 3-Panel Visual Stage */
+    /* 3-Panel Grid View */
     .grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 14px;
     }
-    @media (max-width: 960px) {
-      .grid { grid-template-columns: 1fr; }
-    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .grid.hidden { display: none; }
+
     .panel {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -236,6 +287,12 @@
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      position: relative;
+      transition: border-color 0.15s;
+    }
+    .panel.drag-over {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(251, 113, 133, 0.25);
     }
     .panel-head {
       padding: 10px 14px;
@@ -261,8 +318,9 @@
     .panel-body {
       padding: 12px;
       background: var(--bg-input);
+      position: relative;
     }
-    canvas {
+    .panel canvas {
       width: 100%;
       aspect-ratio: 16 / 9;
       height: auto;
@@ -270,24 +328,126 @@
       border-radius: 6px;
       border: 1px solid var(--border);
       background: #040407;
-      image-rendering: pixelated;
+      image-rendering: auto;
     }
+    .panel canvas.pixelated { image-rendering: pixelated; }
 
-    /* Hairline 6-Metric Strip */
+    .drop-hint {
+      position: absolute;
+      inset: 12px;
+      border-radius: 6px;
+      border: 2px dashed var(--accent);
+      background: rgba(7, 7, 9, 0.86);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent-hi);
+      pointer-events: none;
+      text-align: center;
+      padding: 12px;
+    }
+    .panel.drag-over .drop-hint { display: flex; }
+
+    /* Interactive Split-Slider Stage */
+    .split-wrap {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .split-wrap.active { display: block; }
+    .split-head {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .split-stage {
+      position: relative;
+      width: 100%;
+      max-width: 1120px;
+      margin: 14px auto;
+      aspect-ratio: 16 / 9;
+      background: #040407;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: ew-resize;
+      user-select: none;
+      touch-action: none;
+    }
+    .split-stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .split-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--accent);
+      left: 50%;
+      pointer-events: none;
+      box-shadow: 0 0 12px rgba(251, 113, 133, 0.75);
+    }
+    .split-handle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: rgba(7, 7, 9, 0.92);
+      border: 2px solid var(--accent);
+      color: var(--accent-hi);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+    .split-chip {
+      position: absolute;
+      top: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(7, 7, 9, 0.84);
+      border: 1px solid var(--border-hi);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--text);
+      pointer-events: none;
+    }
+    .split-chip.left { left: 12px; }
+    .split-chip.right { right: 12px; color: var(--accent-hi); border-color: rgba(251, 113, 133, 0.45); }
+
+    /* Hairline 7-Metric Telemetry Strip */
     .metrics {
       display: grid;
-      grid-template-columns: repeat(6, 1fr);
+      grid-template-columns: repeat(7, 1fr);
       gap: 1px;
       background: var(--border);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
     }
-    @media (max-width: 960px) { .metrics { grid-template-columns: repeat(3, 1fr); } }
-    @media (max-width: 540px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 1060px) { .metrics { grid-template-columns: repeat(4, 1fr); } }
+    @media (max-width: 580px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
     .metric {
       background: var(--surface);
-      padding: 14px 16px;
+      padding: 13px 14px;
     }
     .metric .label {
       font-family: var(--mono);
@@ -298,7 +458,7 @@
     }
     .metric .value {
       font-family: var(--mono);
-      font-size: 20px;
+      font-size: 18px;
       font-weight: 700;
       margin-top: 4px;
       font-variant-numeric: tabular-nums;
@@ -342,9 +502,30 @@
       border-radius: 4px;
     }
 
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-2);
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.2s, transform 0.2s;
+      pointer-events: none;
+      z-index: 50;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
     @media (max-width: 640px) {
       .topbar { position: static; }
       .topbar-inner, .studio { padding-left: 14px; padding-right: 14px; }
+      .split-stage { margin: 10px 8px; width: calc(100% - 16px); }
     }
   </style>
 </head>
@@ -366,6 +547,7 @@
       </div>
       <div class="top-actions">
         <span id="status" class="pill"><span class="dot"></span>Loading WASM…</span>
+        <span id="timingPill" class="pill">-- ms</span>
         <a class="pill" href="https://nvm.web.id/vmafrs/">Overview</a>
         <a class="pill" href="https://crates.io/crates/vmafrs" target="_blank" rel="noopener noreferrer">crates.io ↗</a>
         <a class="pill" href="https://github.com/sharriffajar/vmafrs/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">v0.1.0</a>
@@ -376,43 +558,97 @@
 
   <main class="studio">
     <div class="controls-bar">
-      <label class="file-btn">+ Reference Image<input id="refFile" type="file" accept="image/*" /></label>
-      <label class="file-btn">+ Distorted Image<input id="distFile" type="file" accept="image/*" /></label>
-      <button id="presetBanding" class="btn active">Preset: Banding</button>
-      <button id="presetNoise" class="btn">Preset: Noise</button>
-      <button id="analyzeBtn" class="btn primary">Analyze Frame</button>
-      <label class="toggle-label"><input id="overlayToggle" type="checkbox" checked /> Overlay Heatmap</label>
+      <div class="controls-row">
+        <label class="file-btn">+ Reference<input id="refFile" type="file" accept="image/*,video/*" /></label>
+        <label class="file-btn">+ Distorted<input id="distFile" type="file" accept="image/*,video/*" /></label>
+        <button id="presetBanding" class="btn active">Banding</button>
+        <button id="presetNoise" class="btn">Noise</button>
+        <button id="presetBlock" class="btn">Blockiness</button>
+        <button id="presetBlur" class="btn">Soft Blur</button>
+        <button id="presetShift" class="btn">Luma Shift</button>
+        <span class="spacer"></span>
+        <button id="analyzeBtn" class="btn primary">Analyze Frame</button>
+      </div>
+
+      <div class="controls-row">
+        <div class="seg" role="group" aria-label="View mode">
+          <button id="viewGrid" class="active">3-Panel Grid</button>
+          <button id="viewSplit">Split Slider</button>
+        </div>
+
+        <select id="resSelect" class="ctrl-select" title="Analysis resolution">
+          <option value="320x180" selected>320×180 (Fast)</option>
+          <option value="640x360">640×360 (Balanced)</option>
+          <option value="1280x720">1280×720 (HD)</option>
+        </select>
+
+        <select id="splitRightSelect" class="ctrl-select" title="Right side of split slider">
+          <option value="heatmap" selected>Split Right: CAMBI Heatmap</option>
+          <option value="dist">Split Right: Distorted Frame</option>
+        </select>
+
+        <select id="cmapSelect" class="ctrl-select" title="Heatmap color map">
+          <option value="rose" selected>Map: Rose Contour</option>
+          <option value="plasma">Map: Plasma</option>
+          <option value="gray">Map: Grayscale</option>
+        </select>
+
+        <label class="inline-ctrl">
+          <input id="overlayToggle" type="checkbox" checked /> Overlay
+        </label>
+        <label class="inline-ctrl" title="Heatmap overlay opacity">
+          Opacity <input id="opacityRange" type="range" min="0.15" max="1" step="0.05" value="0.75" />
+        </label>
+      </div>
     </div>
 
-    <section class="grid" aria-label="Reference, distorted, and CAMBI banding heatmap canvases">
-      <div class="panel">
+    <!-- 3-Panel Grid Mode -->
+    <section class="grid" id="gridView" aria-label="Reference, distorted, and CAMBI banding heatmap canvases">
+      <div class="panel" id="refPanel" data-slot="ref">
         <div class="panel-head">
           <span class="panel-title">01 / Reference Frame</span>
-          <span class="panel-tag">320×180 Luma Y</span>
+          <span class="panel-tag" id="refTag">320×180 · Drop image/video</span>
         </div>
         <div class="panel-body">
           <canvas id="refCanvas" width="320" height="180"></canvas>
+          <div class="drop-hint">Drop Reference image or video frame</div>
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="distPanel" data-slot="dist">
         <div class="panel-head">
           <span class="panel-title">02 / Distorted Frame</span>
-          <span class="panel-tag">Encoded / Quantized</span>
+          <span class="panel-tag" id="distTag">Preset: Banding</span>
         </div>
         <div class="panel-body">
           <canvas id="distCanvas" width="320" height="180"></canvas>
+          <div class="drop-hint">Drop Distorted image or video frame</div>
         </div>
       </div>
 
       <div class="panel">
         <div class="panel-head">
           <span class="panel-title">03 / CAMBI Banding Heatmap</span>
-          <span class="panel-tag">Per-pixel contour map</span>
+          <span class="panel-tag" id="hmTag">Rose Contour</span>
         </div>
         <div class="panel-body">
           <canvas id="hmCanvas" width="320" height="180"></canvas>
         </div>
+      </div>
+    </section>
+
+    <!-- Interactive Split-Slider Compare Mode -->
+    <section class="split-wrap" id="splitView" aria-label="Interactive split slider comparison">
+      <div class="split-head">
+        <span class="panel-title">Interactive Split Comparison</span>
+        <span class="panel-tag">Drag across the canvas to wipe between Reference and Distorted / CAMBI Heatmap</span>
+      </div>
+      <div class="split-stage" id="splitStage">
+        <canvas id="splitCanvas" width="320" height="180"></canvas>
+        <div class="split-divider" id="splitDivider"></div>
+        <div class="split-handle" id="splitHandle">↔</div>
+        <span class="split-chip left">Reference</span>
+        <span class="split-chip right" id="splitRightLabel">CAMBI Heatmap</span>
       </div>
     </section>
 
@@ -423,6 +659,7 @@
       <div class="metric"><div class="label">ADM2</div><div class="value" id="mAdm">--</div></div>
       <div class="metric"><div class="label">VIF Scale 0</div><div class="value" id="mVif">--</div></div>
       <div class="metric hi"><div class="label">CAMBI</div><div class="value" id="mCambi">--</div></div>
+      <div class="metric"><div class="label">Analyze Time</div><div class="value" id="mTime">--</div></div>
     </section>
 
     <div class="cli-bar">
@@ -431,20 +668,58 @@
     </div>
 
     <p class="note">
-      Powered by <code>crates/vmafrs-web</code> (105 KB pure-Rust WebAssembly compiled with <code>#![forbid(unsafe_code)]</code>). All frame comparison, VIF/ADM feature extraction, and CAMBI banding heatmap synthesis run 100% locally in your browser with zero uploads.
+      Powered by <code>crates/vmafrs-web</code> (105 KB pure-Rust WebAssembly compiled with <code>#![forbid(unsafe_code)]</code>). Drag any image or video file onto the Reference or Distorted panels to extract a frame and compute PSNR, SSIM, MS-SSIM, ADM2, VIF, and CAMBI banding heatmaps 100% locally in your browser.
     </p>
   </main>
+
+  <div id="toast" class="toast"></div>
 
   <script type="module">
     const refCanvas = document.getElementById('refCanvas');
     const distCanvas = document.getElementById('distCanvas');
     const hmCanvas = document.getElementById('hmCanvas');
-    const refCtx = refCanvas.getContext('2d');
-    const distCtx = distCanvas.getContext('2d');
+    const splitCanvas = document.getElementById('splitCanvas');
+    const refCtx = refCanvas.getContext('2d', { willReadFrequently: true });
+    const distCtx = distCanvas.getContext('2d', { willReadFrequently: true });
     const hmCtx = hmCanvas.getContext('2d');
+    const splitCtx = splitCanvas.getContext('2d');
+
     const statusEl = document.getElementById('status');
-    const presetBandingBtn = document.getElementById('presetBanding');
-    const presetNoiseBtn = document.getElementById('presetNoise');
+    const timingPill = document.getElementById('timingPill');
+    const refTag = document.getElementById('refTag');
+    const distTag = document.getElementById('distTag');
+    const hmTag = document.getElementById('hmTag');
+    const toastEl = document.getElementById('toast');
+
+    const gridView = document.getElementById('gridView');
+    const splitView = document.getElementById('splitView');
+    const viewGridBtn = document.getElementById('viewGrid');
+    const viewSplitBtn = document.getElementById('viewSplit');
+    const splitStage = document.getElementById('splitStage');
+    const splitDivider = document.getElementById('splitDivider');
+    const splitHandle = document.getElementById('splitHandle');
+    const splitRightSelect = document.getElementById('splitRightSelect');
+    const splitRightLabel = document.getElementById('splitRightLabel');
+    const resSelect = document.getElementById('resSelect');
+    const cmapSelect = document.getElementById('cmapSelect');
+    const overlayToggle = document.getElementById('overlayToggle');
+    const opacityRange = document.getElementById('opacityRange');
+
+    const presetBtns = {
+      banding: document.getElementById('presetBanding'),
+      noise: document.getElementById('presetNoise'),
+      block: document.getElementById('presetBlock'),
+      blur: document.getElementById('presetBlur'),
+      shift: document.getElementById('presetShift')
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+    }
 
     let wasmAnalyze = null;
     try {
@@ -458,6 +733,15 @@
       statusEl.className = 'pill warn';
     }
 
+    let curW = 320;
+    let curH = 180;
+    let activePreset = 'banding';
+    let refSource = null;
+    let distSource = null;
+    let lastHeatmap = null;
+    let splitPos = 0.5;
+    let draggingSplit = false;
+
     function toLuma(imageData) {
       const d = imageData.data;
       const y = new Uint8Array(imageData.width * imageData.height);
@@ -467,19 +751,39 @@
       return y;
     }
 
+    function colormap(v, mode) {
+      if (mode === 'gray') {
+        const g = Math.round(v * 255);
+        return [g, g, g];
+      }
+      if (mode === 'plasma') {
+        const r = Math.min(255, Math.round(Math.pow(v, 0.7) * 255));
+        const g = Math.min(255, Math.round(Math.sin(v * Math.PI) * 195 + v * 40));
+        const b = Math.min(255, Math.round((1 - v) * 220));
+        return [r, g, b];
+      }
+      // Rose contour (matches Void Rose palette)
+      const r = Math.min(255, Math.round(v * 255));
+      const g = Math.min(255, Math.round(Math.pow(v, 1.5) * 135 + Math.sin(v * Math.PI) * 70));
+      const b = Math.min(255, Math.round(v * 145 + (1 - v) * 28));
+      return [r, g, b];
+    }
+
     function renderHeatmap(w, h, hm) {
       hmCanvas.width = w;
       hmCanvas.height = h;
       const img = hmCtx.createImageData(w, h);
-      const overlay = document.getElementById('overlayToggle').checked;
+      const overlay = overlayToggle.checked;
+      const opacity = Number(opacityRange.value);
+      const cmap = cmapSelect.value;
       const base = distCtx.getImageData(0, 0, w, h).data;
+      hmTag.textContent = cmapSelect.options[cmapSelect.selectedIndex].text.replace('Map: ', '');
+
       for (let i = 0; i < w * h; i++) {
         const v = hm[i] / 255;
-        const r = Math.round(v * 255);
-        const g = Math.round(Math.sin(v * Math.PI) * 180);
-        const b = Math.round((1 - v) * 140);
+        const [r, g, b] = colormap(v, cmap);
         if (overlay) {
-          const a = Math.min(0.75, v * 0.9);
+          const a = Math.min(opacity, v * opacity * 1.35);
           img.data[i * 4] = Math.round(base[i * 4] * (1 - a) + r * a);
           img.data[i * 4 + 1] = Math.round(base[i * 4 + 1] * (1 - a) + g * a);
           img.data[i * 4 + 2] = Math.round(base[i * 4 + 2] * (1 - a) + b * a);
@@ -492,6 +796,32 @@
         }
       }
       hmCtx.putImageData(img, 0, 0);
+      drawSplit();
+    }
+
+    function drawSplit() {
+      const w = curW, h = curH;
+      if (splitCanvas.width !== w || splitCanvas.height !== h) {
+        splitCanvas.width = w;
+        splitCanvas.height = h;
+      }
+      const cutX = Math.round(w * splitPos);
+      splitCtx.clearRect(0, 0, w, h);
+      // Left: Reference
+      splitCtx.drawImage(refCanvas, 0, 0);
+      // Right: Distorted or CAMBI Heatmap
+      const rightSource = splitRightSelect.value === 'dist' ? distCanvas : hmCanvas;
+      splitRightLabel.textContent = splitRightSelect.value === 'dist' ? 'Distorted Frame' : 'CAMBI Heatmap';
+      splitCtx.save();
+      splitCtx.beginPath();
+      splitCtx.rect(cutX, 0, w - cutX, h);
+      splitCtx.clip();
+      splitCtx.drawImage(rightSource, 0, 0);
+      splitCtx.restore();
+
+      const pct = (splitPos * 100).toFixed(2) + '%';
+      splitDivider.style.left = pct;
+      splitHandle.style.left = pct;
     }
 
     function jsFallbackAnalyze(ry, dy, w, h) {
@@ -523,34 +853,75 @@
       const w = refCanvas.width, h = refCanvas.height;
       const ry = toLuma(refCtx.getImageData(0, 0, w, h));
       const dy = toLuma(distCtx.getImageData(0, 0, w, h));
+      const t0 = performance.now();
       const res = wasmAnalyze ? JSON.parse(wasmAnalyze(ry, dy, w, h)) : jsFallbackAnalyze(ry, dy, w, h);
+      const ms = performance.now() - t0;
+
+      lastHeatmap = res.heatmap_u8;
       document.getElementById('mPsnr').textContent = res.psnr_y.toFixed(2) + ' dB';
       document.getElementById('mSsim').textContent = res.ssim != null ? res.ssim.toFixed(4) : 'WASM';
       document.getElementById('mMsSsim').textContent = res.ms_ssim != null ? res.ms_ssim.toFixed(4) : 'WASM';
       document.getElementById('mAdm').textContent = res.adm2 != null ? res.adm2.toFixed(4) : 'WASM';
       document.getElementById('mVif').textContent = res.vif_scale[0] != null ? res.vif_scale[0].toFixed(4) : 'WASM';
       document.getElementById('mCambi').textContent = res.cambi.toFixed(3);
+      document.getElementById('mTime').textContent = ms.toFixed(1) + ' ms';
+      timingPill.textContent = ms.toFixed(1) + ' ms';
       renderHeatmap(w, h, res.heatmap_u8);
     }
 
+    function setActivePresetBtn(kind) {
+      activePreset = kind;
+      Object.entries(presetBtns).forEach(([k, btn]) => btn.classList.toggle('active', k === kind));
+    }
+
     function loadPreset(kind) {
-      presetBandingBtn.classList.toggle('active', kind === 'banding');
-      presetNoiseBtn.classList.toggle('active', kind === 'noise');
-      const w = 320, h = 180;
+      setActivePresetBtn(kind);
+      refSource = null;
+      distSource = null;
+      const w = curW, h = curH;
       refCanvas.width = distCanvas.width = w;
       refCanvas.height = distCanvas.height = h;
       const rImg = refCtx.createImageData(w, h);
       const dImg = distCtx.createImageData(w, h);
+      const baseRef = new Uint8Array(w * h);
+
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const i = (y * w + x) * 4;
-          const v = Math.round(((x / w) * 0.7 + (y / h) * 0.3) * 255);
+          const grad = (x / w) * 0.68 + (y / h) * 0.32;
+          const wave = Math.sin(x * 0.045) * Math.cos(y * 0.055) * 0.08;
+          const v = Math.max(0, Math.min(255, Math.round((grad + wave) * 255)));
+          baseRef[y * w + x] = v;
+        }
+      }
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          const i = idx * 4;
+          const v = baseRef[idx];
           let dv = v;
           if (kind === 'banding') {
             dv = Math.floor(v / 16) * 16;
-          } else {
-            const n = ((x * 37 + y * 17) % 15) - 7;
+          } else if (kind === 'noise') {
+            const n = ((x * 37 + y * 17 + (x ^ y) * 11) % 21) - 10;
             dv = Math.max(0, Math.min(255, v + n * 2));
+          } else if (kind === 'block') {
+            const bx = Math.floor(x / 8) * 8;
+            const by = Math.floor(y / 8) * 8;
+            dv = Math.floor(baseRef[by * w + bx] / 12) * 12;
+          } else if (kind === 'blur') {
+            let sum = 0, cnt = 0;
+            for (let dy = -2; dy <= 2; dy++) {
+              for (let dx = -2; dx <= 2; dx++) {
+                const xx = Math.max(0, Math.min(w - 1, x + dx));
+                const yy = Math.max(0, Math.min(h - 1, y + dy));
+                sum += baseRef[yy * w + xx];
+                cnt++;
+              }
+            }
+            dv = Math.round(sum / cnt);
+          } else if (kind === 'shift') {
+            dv = Math.max(0, Math.min(255, Math.round(v * 0.9 + 14)));
           }
           rImg.data[i] = rImg.data[i + 1] = rImg.data[i + 2] = v;
           dImg.data[i] = dImg.data[i + 1] = dImg.data[i + 2] = dv;
@@ -559,43 +930,149 @@
       }
       refCtx.putImageData(rImg, 0, 0);
       distCtx.putImageData(dImg, 0, 0);
+      refTag.textContent = `${w}×${h} · Synthetic Gradient`;
+      distTag.textContent = `Preset: ${presetBtns[kind].textContent}`;
       analyze();
     }
 
-    function bindFile(id, canvas, ctx) {
-      document.getElementById(id).addEventListener('change', (ev) => {
-        const file = ev.target.files?.[0];
-        if (!file) return;
-        presetBandingBtn.classList.remove('active');
-        presetNoiseBtn.classList.remove('active');
+    function drawCoverToCanvas(mediaEl, canvas, ctx) {
+      const mw = mediaEl.videoWidth || mediaEl.naturalWidth || mediaEl.width;
+      const mh = mediaEl.videoHeight || mediaEl.naturalHeight || mediaEl.height;
+      canvas.width = curW;
+      canvas.height = curH;
+      ctx.fillStyle = '#040407';
+      ctx.fillRect(0, 0, curW, curH);
+      const scale = Math.min(curW / mw, curH / mh);
+      const dw = mw * scale;
+      const dh = mh * scale;
+      ctx.drawImage(mediaEl, (curW - dw) * 0.5, (curH - dh) * 0.5, dw, dh);
+    }
+
+    function loadMediaFile(file, slot) {
+      if (!file) return;
+      setActivePresetBtn(null);
+      const url = URL.createObjectURL(file);
+      const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/i.test(file.name);
+      const canvas = slot === 'ref' ? refCanvas : distCanvas;
+      const ctx = slot === 'ref' ? refCtx : distCtx;
+      const tag = slot === 'ref' ? refTag : distTag;
+
+      if (isVideo) {
+        const vid = document.createElement('video');
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.src = url;
+        vid.onloadeddata = () => {
+          vid.currentTime = Math.min(1.0, (vid.duration || 0) * 0.1);
+        };
+        vid.onseeked = () => {
+          drawCoverToCanvas(vid, canvas, ctx);
+          if (slot === 'ref') refSource = vid;
+          else distSource = vid;
+          tag.textContent = `${curW}×${curH} · ${file.name.slice(0, 22)}`;
+          analyze();
+          showToast(`Loaded ${slot} video frame: ${file.name}`);
+        };
+      } else {
         const img = new Image();
         img.onload = () => {
-          const w = 320, h = 180;
-          canvas.width = w; canvas.height = h;
-          ctx.drawImage(img, 0, 0, w, h);
+          drawCoverToCanvas(img, canvas, ctx);
+          if (slot === 'ref') refSource = img;
+          else distSource = img;
+          tag.textContent = `${curW}×${curH} · ${file.name.slice(0, 22)}`;
           analyze();
+          showToast(`Loaded ${slot} image: ${file.name}`);
         };
-        img.src = URL.createObjectURL(file);
+        img.src = url;
+      }
+    }
+
+    // Wire file inputs
+    document.getElementById('refFile').addEventListener('change', (ev) => loadMediaFile(ev.target.files?.[0], 'ref'));
+    document.getElementById('distFile').addEventListener('change', (ev) => loadMediaFile(ev.target.files?.[0], 'dist'));
+
+    // Wire drag-and-drop panels
+    for (const [panelId, slot] of [['refPanel', 'ref'], ['distPanel', 'dist']]) {
+      const panel = document.getElementById(panelId);
+      panel.addEventListener('dragover', (e) => { e.preventDefault(); panel.classList.add('drag-over'); });
+      panel.addEventListener('dragleave', () => panel.classList.remove('drag-over'));
+      panel.addEventListener('drop', (e) => {
+        e.preventDefault();
+        panel.classList.remove('drag-over');
+        if (e.dataTransfer?.files?.length) loadMediaFile(e.dataTransfer.files[0], slot);
       });
     }
 
-    bindFile('refFile', refCanvas, refCtx);
-    bindFile('distFile', distCanvas, distCtx);
-    presetBandingBtn.addEventListener('click', () => loadPreset('banding'));
-    presetNoiseBtn.addEventListener('click', () => loadPreset('noise'));
-    document.getElementById('analyzeBtn').addEventListener('click', analyze);
-    document.getElementById('overlayToggle').addEventListener('change', analyze);
-    document.getElementById('copyCliBtn').addEventListener('click', async (ev) => {
-      const btn = ev.currentTarget;
-      try {
-        await navigator.clipboard.writeText('LD_PRELOAD=./target/release/libvmaf.so.3 ffmpeg -i dist.mp4 -i ref.mp4 -lavfi libvmaf -f null -');
-        btn.textContent = 'Copied';
-        setTimeout(() => { btn.textContent = 'Copy LD_PRELOAD'; }, 1600);
-      } catch {
-        btn.textContent = 'Copy failed';
-        setTimeout(() => { btn.textContent = 'Copy LD_PRELOAD'; }, 1600);
+    // Wire preset buttons
+    Object.entries(presetBtns).forEach(([kind, btn]) => {
+      btn.addEventListener('click', () => loadPreset(kind));
+    });
+
+    // Resolution switcher
+    resSelect.addEventListener('change', () => {
+      const [w, h] = resSelect.value.split('x').map(Number);
+      curW = w;
+      curH = h;
+      if (refSource || distSource) {
+        if (refSource) drawCoverToCanvas(refSource, refCanvas, refCtx);
+        if (distSource) drawCoverToCanvas(distSource, distCanvas, distCtx);
+        analyze();
+      } else {
+        loadPreset(activePreset || 'banding');
       }
     });
+
+    // View mode toggle
+    viewGridBtn.addEventListener('click', () => {
+      viewGridBtn.classList.add('active');
+      viewSplitBtn.classList.remove('active');
+      gridView.classList.remove('hidden');
+      splitView.classList.remove('active');
+    });
+    viewSplitBtn.addEventListener('click', () => {
+      viewSplitBtn.classList.add('active');
+      viewGridBtn.classList.remove('active');
+      gridView.classList.add('hidden');
+      splitView.classList.add('active');
+      drawSplit();
+    });
+
+    // Interactive split wipe
+    function updateSplitFromPointer(clientX) {
+      const rect = splitStage.getBoundingClientRect();
+      splitPos = Math.max(0.02, Math.min(0.98, (clientX - rect.left) / rect.width));
+      drawSplit();
+    }
+    splitStage.addEventListener('pointerdown', (e) => {
+      draggingSplit = true;
+      splitStage.setPointerCapture(e.pointerId);
+      updateSplitFromPointer(e.clientX);
+    });
+    splitStage.addEventListener('pointermove', (e) => {
+      if (!draggingSplit) return;
+      updateSplitFromPointer(e.clientX);
+    });
+    splitStage.addEventListener('pointerup', () => { draggingSplit = false; });
+
+    // Heatmap controls (re-render instantly without re-running WASM)
+    function refreshHeatmapOnly() {
+      if (lastHeatmap) renderHeatmap(curW, curH, lastHeatmap);
+    }
+    overlayToggle.addEventListener('change', refreshHeatmapOnly);
+    opacityRange.addEventListener('input', refreshHeatmapOnly);
+    cmapSelect.addEventListener('change', refreshHeatmapOnly);
+    splitRightSelect.addEventListener('change', drawSplit);
+    document.getElementById('analyzeBtn').addEventListener('click', analyze);
+
+    document.getElementById('copyCliBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText('LD_PRELOAD=./target/release/libvmaf.so.3 ffmpeg -i dist.mp4 -i ref.mp4 -lavfi libvmaf -f null -');
+        showToast('Copied LD_PRELOAD command');
+      } catch {
+        showToast('Copy unavailable in this browser context');
+      }
+    });
+
     loadPreset('banding');
   </script>
 </body>
