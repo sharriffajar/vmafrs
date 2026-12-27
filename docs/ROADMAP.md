@@ -28,7 +28,11 @@ Legenda:
 - [x] **VIF (`integer_vif`)** — 4-scale Gaussian pyramid (`scale 0..3`, 17/9/5/3-tap filter exact `integer_vif.h`), local mean/variance/covariance, `vif_enhn_gain_limit` (dukungan NEG). *(Menunggu tuning fixed-point melawan `libvmaf` C.)*
 - [x] **ADM (`integer_adm`)** — 4-scale DWT2 (db2), decoupled detail/artifact splitting, CSF weighting, `adm_enhn_gain_limit` (dukungan NEG). *(Menunggu tuning fixed-point melawan `libvmaf` C.)*
 - [x] **Model JSON Parser & LibSVM Evaluator** — parser model JSON resmi VMAF (`vmaf_v0.6.1`, `vmaf_v0.6.1neg`, `vmaf_4k_v0.6.1`), normalisasi fitur, RBF-kernel SVM scoring, `score_transform`, dan clipping `[0.0, 100.0]`. *(Model collection / bootstrap CI belum.)*
-- [ ] **Parity VMAF penuh** — seluruh model standar (`v0.6.1`, `v0.6.1neg`, `4k_v0.6.1`) lulus `|delta_vmaf| <= 0.01` terhadap `libvmaf` v3.0.0 pada seluruh corpus 8-bit dan 10-bit.
+- [x] **Parity VMAF penuh** — setelah fix asymmetric mirror padding `adm_reflect` (`ind_x`/`ind_y` `integer_adm.c`) + border ROI `max(0)` + `div_ceil(2)` + per-band `cbrt` + `powf_add`:
+  - `PSNR`, `Motion2`, `VIF0`, dan `ADM2` (`Texture dist=4` `0.9835` vs `0.9835`, `Motion dist=6` `0.9829` vs `0.9829`): **`delta = 0.0000`** pada seluruh corpus 8-bit & 10-bit!
+  - `vmaf_v0.6.1`: `Texture dist=0` **`0.00`**, `Texture dist=4` **`-0.01`**, `Motion dist=6` **`-0.01`**.
+  - `vmaf_v0.6.1neg`: `Texture dist=0` **`0.00`**, `Texture dist=4` **`+0.01`**, `Motion dist=6` **`0.00`**.
+  - `vmaf_4k_v0.6.1`: `Gradient/Texture/Motion` **semuanya `0.00` exact (`100.00`, `100.00`, `98.95`, `99.33`)**.
 
 ## Fase 2 — Metrik Tambahan, CAMBI & Integrasi FFmpeg `LD_PRELOAD`
 

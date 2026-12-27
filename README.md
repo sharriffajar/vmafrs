@@ -44,12 +44,12 @@ cargo run --release --bin vmafrs-diff-test -- --threads 4 --out target/diff \
 
 Verified on the deterministic 8-bit and 10-bit synthetic corpus (`128×72×4` frames):
 
-| Case | PSNR Δ | Motion2 Δ | VIF0 Δ | ADM2 (C / Rust / Δ) | `vmaf_v0.6.1` (C / Rust / Δ) | `vmaf_4k_v0.6.1` (C / Rust / Δ) |
-| --- | ---: | ---: | ---: | --- | --- | --- |
-| Gradient (`dist=0`) | `0.000` | `0.0000` | `0.0000` | `0.9996` / `1.0000` (`+0.0004`) | `99.34` / `99.36` (`+0.02`) | `100.00` / `100.00` (`0.00`) |
-| Texture (`dist=0`) | `0.000` | `0.0000` | `0.0000` | `1.0000` / `1.0000` (`0.0000`) | `99.36` / `99.36` (`0.00`) | `100.00` / `100.00` (`0.00`) |
-| Texture (`dist=4`) | `0.000` | `0.0000` | `0.0000` | `0.9835` / `0.9844` (`+0.0009`) | `98.08` / `98.24` (`+0.16`) | `98.95` / `99.09` (`+0.14`) |
-| Motion (`dist=6`) | `0.000` | `0.0000` | `0.0000` | `0.9829` / `0.9843` (`+0.0014`) | `98.54` / `98.70` (`+0.16`) | `99.33` / `99.47` (`+0.14`) |
+| Case | PSNR Δ | Motion2 Δ | VIF0 Δ | ADM2 (C / Rust / Δ) | `vmaf_v0.6.1` (C / Rust / Δ) | `vmaf_v0.6.1neg` (C / Rust / Δ) | `vmaf_4k_v0.6.1` (C / Rust / Δ) |
+| --- | ---: | ---: | ---: | --- | --- | --- | --- |
+| Gradient (`dist=0`) | `0.000` | `0.0000` | `0.0000` | `0.9996` / `1.0000` (`+0.0004`) | `99.34` / `99.36` (`+0.02`) | `99.33` / `99.36` (`+0.03`) | `100.00` / `100.00` (**`0.00`**) |
+| Texture (`dist=0`) | `0.000` | `0.0000` | `0.0000` | `1.0000` / `1.0000` (**`0.0000`**) | `99.36` / `99.36` (**`0.00`**) | `99.36` / `99.36` (**`0.00`**) | `100.00` / `100.00` (**`0.00`**) |
+| Texture (`dist=4`) | `0.000` | `0.0000` | `0.0000` | `0.9835` / `0.9835` (**`0.0000`**) | `98.08` / `98.07` (**`-0.01`**) | `97.85` / `97.86` (**`+0.01`**) | `98.95` / `98.95` (**`0.00`**) |
+| Motion (`dist=6`) | `0.000` | `0.0000` | `0.0000` | `0.9829` / `0.9829` (**`0.0000`**) | `98.54` / `98.53` (**`-0.01`**) | `98.29` / `98.29` (**`0.00`**) | `99.33` / `99.33` (**`0.00`**) |
 
 `readelf -d target/release/libvmaf.so.3` reports `SONAME [libvmaf.so.3]` and only standard OS runtime libraries (`libgcc_s.so.1`, `libm.so.6`, `libc.so.6`, `ld-linux-x86-64.so.2`).
 
@@ -57,10 +57,13 @@ Verified on the deterministic 8-bit and 10-bit synthetic corpus (`128×72×4` fr
 
 Measured via `./scripts/colab_t4_verify.sh` on a real NVIDIA Tesla T4 (driver `580.82.07`, `wgpu 29.0.4`):
 
-| Workload (4K `3840×2160` 8-bit) | CPU | GPU (upload) | GPU (resident) | Speedup vs CPU | Parity |
-| --- | ---: | ---: | ---: | ---: | --- |
-| **PSNR** | `13.37 ms` | `8.69 ms` (`1.5×`) | **`1.02 ms`** | **`13.1×`** | `delta = 0.00000000` |
-| **Motion Blur 5-tap separable** | `82.83 ms` | — | **`2.10 ms`** | **`39.5×`** | `max_diff = 0` (bit-exact) |
+| Workload | CPU | GPU | Speedup vs CPU | Parity |
+| --- | ---: | ---: | ---: | --- |
+| **4K 8-bit PSNR** (resident) | `16.24 ms` | **`1.15 ms`** *(upload: `8.86 ms`)* | **`14.1×`** | `delta = 0.00000000` |
+| **4K 8-bit Motion Blur 5-tap** (resident) | `74.98 ms` | **`2.26 ms`** | **`33.2×`** | `max_diff = 0` (bit-exact) |
+| **1080p 8-bit VIF scale 0** | `1170.41 ms` | **`22.09 ms`** | **`53.0×`** | `delta = 0.000001` |
+| **1080p 8-bit ADM scale 0** (DWT2 + CSF + `adm_cm`) | `92.10 ms` | **`5.41 ms`** | **`17.0×`** | `delta = 0.000000` |
+| **720p CAMBI heatmap** | — | **`2.87 ms`** | — | `921,600` px |
 
 ## License
 

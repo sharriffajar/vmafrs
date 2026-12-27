@@ -1,5 +1,5 @@
 use crate::error::Result;
-use crate::picture::{reflect_index, Picture};
+use crate::picture::Picture;
 
 /// Exact db2 wavelet filter coefficients from `Netflix/vmaf` `integer_adm.h` (scaled by 2^15).
 pub const DWT2_DB2_LO: [f64; 4] = [
@@ -54,6 +54,23 @@ struct DwtBands {
     h_len: usize,
 }
 
+/// Exact asymmetric mirror padding matching `ind_x`/`ind_y` in `integer_adm.c`:
+/// left edge reflects around index 0 (`-1 -> 1`), right edge uses `2 * len - idx - 1`.
+#[inline]
+fn adm_reflect(idx: isize, len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let n = len as isize;
+    if idx < 0 {
+        (-idx).min(n - 1) as usize
+    } else if idx >= n {
+        (2 * n - idx - 1).clamp(0, n - 1) as usize
+    } else {
+        idx as usize
+    }
+}
+
 fn dwt2_db2(src: &[f64], width: usize, height: usize) -> DwtBands {
     let hw = width.div_ceil(2);
     let hh = height.div_ceil(2);
@@ -68,7 +85,7 @@ fn dwt2_db2(src: &[f64], width: usize, height: usize) -> DwtBands {
             let mut s_lo = 0.0;
             let mut s_hi = 0.0;
             for k in 0..4 {
-                let xx = reflect_index(base + k as isize, width);
+                let xx = adm_reflect(base + k as isize, width);
                 let val = src[row + xx];
                 s_lo += val * DWT2_DB2_LO[k];
                 s_hi += val * DWT2_DB2_HI[k];
@@ -91,7 +108,7 @@ fn dwt2_db2(src: &[f64], width: usize, height: usize) -> DwtBands {
             let mut sh = 0.0;
             let mut sd = 0.0;
             for k in 0..4 {
-                let yy = reflect_index(base + k as isize, height);
+                let yy = adm_reflect(base + k as isize, height);
                 let l = lo_h[yy * hw + x];
                 let hi = hi_h[yy * hw + x];
                 sa += l * DWT2_DB2_LO[k];
@@ -215,11 +232,11 @@ pub fn compute_adm(
             csf_a[2][idx] = ad.abs() * rfactor[2];
         }
 
-        // Step 2: Contrast masking (`adm_cm`) within ROI borders.
-        let left = (bw as f64 * ADM_BORDER_FACTOR - 0.5).floor().max(1.0) as usize;
-        let top = (bh as f64 * ADM_BORDER_FACTOR - 0.5).floor().max(1.0) as usize;
-        let right = (bw as isize - left as isize).min(bw as isize - 1).max(left as isize) as usize;
-        let bottom = (bh as isize - top as isize).min(bh as isize - 1).max(top as isize) as usize;
+        // Step 2: Contrast masking (`adm_cm`) within ROI borders matching `integer_adm.c`.
+        let left = (bw as f64 * ADM_BORDER_FACTOR - 0.5).floor().max(0.0) as usize;
+        let top = (bh as f64 * ADM_BORDER_FACTOR - 0.5).floor().max(0.0) as usize;
+        let right = bw.saturating_sub(left);
+        let bottom = bh.saturating_sub(top);
 
         let mut acc_num_3 = [0.0f64; 3];
         let mut acc_den_3 = [0.0f64; 3];
@@ -269,7 +286,7 @@ pub fn compute_adm(
         scores[s] = if d_scale <= 1e-12 {
             1.0
         } else {
-            (n_scale / d_scale).clamp(0.0, 1.0)
+            n_scale / d_scale
         };
 
         ref_a = rb.a;
@@ -283,7 +300,7 @@ pub fn compute_adm(
     let adm2 = if den_sum <= 1e-12 {
         1.0
     } else {
-        (num_sum / den_sum).clamp(0.0, 1.0)
+        num_sum / den_sum
     };
 
     Ok(AdmScore {
