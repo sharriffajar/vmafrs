@@ -230,8 +230,7 @@ pub fn compute_adm(
 
                 // 3x3 weighted artifact threshold matching `ADM_CM_THRESH_S` (`1/15` center, `1/30` neighbors).
                 let mut thr = 0.0f64;
-                for theta in 0..3 {
-                    let plane = &csf_a[theta];
+                for plane in &csf_a {
                     let mut sum = plane[idx] * (1.0 / 15.0);
                     for dy in -1isize..=1 {
                         let yy = (y as isize + dy).clamp(0, bh as isize - 1) as usize;

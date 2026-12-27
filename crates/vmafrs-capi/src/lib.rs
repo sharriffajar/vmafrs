@@ -1,6 +1,7 @@
 //! Drop-in `libvmaf.so.3` C ABI layer for `vmafrs`.
 //!
 //! All `unsafe` code in the workspace is strictly isolated to this crate.
+#![allow(clippy::missing_safety_doc)]
 
 use std::ffi::{c_char, c_double, c_int, c_uint, c_void, CStr};
 use std::ptr;

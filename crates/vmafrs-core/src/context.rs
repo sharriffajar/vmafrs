@@ -154,11 +154,11 @@ impl VmafContext {
         if self.enabled_features.contains("integer_vif") {
             let gain = self.vif_enhn_gain_limit.unwrap_or(DEFAULT_VIF_ENHN_GAIN_LIMIT);
             let vif = compute_vif(ref_pic, dist_pic, gain)?;
-            for s in 0..4 {
+            for (s, &val) in vif.scale.iter().enumerate() {
                 self.record(
                     &format!("VMAF_integer_feature_vif_scale{s}_score"),
                     index,
-                    vif.scale[s],
+                    val,
                 );
             }
         }
@@ -167,11 +167,11 @@ impl VmafContext {
             let gain = self.adm_enhn_gain_limit.unwrap_or(DEFAULT_ADM_ENHN_GAIN_LIMIT);
             let adm = compute_adm(ref_pic, dist_pic, gain)?;
             self.record("VMAF_integer_feature_adm2_score", index, adm.adm2);
-            for s in 0..4 {
+            for (s, &val) in adm.scale.iter().enumerate() {
                 self.record(
                     &format!("VMAF_integer_feature_adm_scale{s}_score"),
                     index,
-                    adm.scale[s],
+                    val,
                 );
             }
         }
@@ -238,14 +238,15 @@ impl VmafContext {
         let vif_gain = self.vif_enhn_gain_limit.unwrap_or(DEFAULT_VIF_ENHN_GAIN_LIMIT);
         let adm_gain = self.adm_enhn_gain_limit.unwrap_or(DEFAULT_ADM_ENHN_GAIN_LIMIT);
 
+        type FrameMetrics = (usize, Vec<(&'static str, f64)>);
         let chunk_size = frames.len().div_ceil(threads);
-        let mut results: Vec<Result<Vec<(usize, Vec<(&'static str, f64)>)>>> = Vec::with_capacity(threads);
+        let mut results: Vec<Result<Vec<FrameMetrics>>> = Vec::with_capacity(threads);
 
         std::thread::scope(|s| {
             let mut handles = Vec::new();
             for (chunk_idx, chunk) in frames.chunks(chunk_size).enumerate() {
                 let start = chunk_idx * chunk_size;
-                handles.push(s.spawn(move || -> Result<Vec<(usize, Vec<(&'static str, f64)>)>> {
+                handles.push(s.spawn(move || -> Result<Vec<FrameMetrics>> {
                     let mut out = Vec::with_capacity(chunk.len());
                     for (offset, (r, d)) in chunk.iter().enumerate() {
                         r.check_pair(d)?;

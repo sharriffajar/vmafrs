@@ -85,7 +85,7 @@ pub fn format_output(
         OutputFormat::Csv => {
             let names: Vec<&String> = scores.keys().collect();
             let mut out = String::new();
-            out.push_str("n");
+            out.push('n');
             for name in &names {
                 out.push(',');
                 out.push_str(name);

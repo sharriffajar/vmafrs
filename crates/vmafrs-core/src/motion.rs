@@ -50,13 +50,13 @@ pub fn blur_luma_q8(pic: &Picture, tmp: &mut Vec<u16>, dst: &mut Vec<u16>) {
     for i in 0..h {
         let row_in = &tmp[i * w..(i + 1) * w];
         let row_out = &mut dst[i * w..(i + 1) * w];
-        for j in 0..w {
+        for (j, out_px) in row_out.iter_mut().enumerate().take(w) {
             let mut accum: u64 = 0;
             for (k, &coeff) in MOTION_FILTER.iter().enumerate() {
                 let x_tap = motion_reflect(j as isize - MOTION_RADIUS + k as isize, w);
                 accum += (coeff as u64) * (row_in[x_tap] as u64);
             }
-            row_out[j] = ((accum + shift_add_round) >> 16) as u16;
+            *out_px = ((accum + shift_add_round) >> 16) as u16;
         }
     }
 }

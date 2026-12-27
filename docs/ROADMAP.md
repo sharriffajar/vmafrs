@@ -52,7 +52,7 @@ Legenda:
 ## Web Studio & Rilis (`vmafrs-web`, crates.io)
 
 - [x] **WASM + WebGPU Quality Studio (`crates/vmafrs-web`, `web/`)** — binding `wasm-bindgen` (`analyze_luma_pair_json`) + UI [web/index.html](../web/index.html) dengan preset banding/noise, upload 2 gambar, metrik VMAF/VIF/ADM/SSIM/CAMBI, dan overlay heatmap banding. *(Deploy live ke `nvm.web.id/vmafrs/studio/` menyusul.)*
-- [ ] **CI & Release lintas platform** — GitHub Actions untuk tes, parity, audit supply chain (`cargo audit`, `cargo deny`), biner prebuilt Linux/macOS/Windows (`libvmaf.so.3`), dan publikasi `vmafrs` / `vmafrs-core` / `vmafrs-capi` / `vmafrs-gpu` ke **crates.io** (seluruh nama tersedia).
+- [ ] **CI & Release lintas platform** — GitHub Actions CI (`.github/workflows/ci.yml`: tests, clippy `-D warnings`, ABI probe `SONAME`/`NEEDED`/`dlopen`, optional `vmafrs-gpu`/`vmafrs-web` checks, `cargo-deny`) dan `deny.toml` sudah aktif; biner prebuilt Linux/macOS/Windows (`libvmaf.so.3`) dan publikasi ke **crates.io** menyusul.
 
 ## Ditunda / opsional (`v1.1+`)
 

@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test-and-abi:
+    name: Workspace tests & libvmaf.so.3 ABI probe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace
+
+      - name: Stage libvmaf.so.3 and verify SONAME / NEEDED
+        run: |
+          ./scripts/stage_libvmaf.sh
+          readelf -d target/release/libvmaf.so.3 | grep -q 'Library soname: \[libvmaf.so.3\]'
+          if readelf -d target/release/libvmaf.so.3 | grep '(NEEDED)' | grep -qE 'libstdc\+\+|libsvm|libvmaf\.so'; then
+            echo "error: forbidden external C/C++ dependency found in DT_NEEDED"
+            readelf -d target/release/libvmaf.so.3
+            exit 1
+          fi
+
+      - name: Run C dlopen & /proc/self/maps probe
+        run: |
+          gcc -O2 -Wall -Wextra scripts/dlopen_probe.c -ldl -lm -o target/release/dlopen_probe
+          ./target/release/dlopen_probe ./target/release/libvmaf.so.3
+
+      - name: Clippy check
+        run: cargo clippy --workspace --all-targets
+
+  optional-crates:
+    name: Optional GPU & Web crates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/vmafrs-gpu
+            crates/vmafrs-web
+
+      - name: Test vmafrs-gpu (compile + WGSL unit test)
+        run: cargo test --manifest-path crates/vmafrs-gpu/Cargo.toml
+
+      - name: Check vmafrs-web
+        run: cargo check --manifest-path crates/vmafrs-web/Cargo.toml
+
+  supply-chain:
+    name: Supply-chain audit (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources
