@@ -47,6 +47,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -56,8 +58,8 @@ jobs:
       - name: Test vmafrs-gpu (compile + WGSL unit test)
         run: cargo test --manifest-path crates/vmafrs-gpu/Cargo.toml
 
-      - name: Check vmafrs-web
-        run: cargo check --manifest-path crates/vmafrs-web/Cargo.toml
+      - name: Build vmafrs-web (wasm32-unknown-unknown release)
+        run: cargo build --manifest-path crates/vmafrs-web/Cargo.toml --target wasm32-unknown-unknown --release
 
   supply-chain:
     name: Supply-chain audit (cargo-deny)
