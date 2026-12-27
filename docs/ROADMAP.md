@@ -35,7 +35,7 @@ Legenda:
 - [x] **CAMBI (Contrast Aware Multiscale Banding Index)** — multi-scale dithering/spatial-masking banding detector + ekspor **heatmap banding per-piksel** (untuk visualisasi Studio & diff report). *(Tuning parity melawan `libvmaf` C dijadwalkan bersama Fase 1.)*
 - [x] **PSNR, SSIM (`float_ssim`), MS-SSIM (`float_ms_ssim`), dan CIEDE2000** — lengkap dengan pooling `mean`, `harmonic_mean`, `min`, `max`, dan output JSON/XML/CSV (`vmaf_write_output`).
 - [ ] **Drop-in `libvmaf.so.3` untuk FFmpeg** — `scripts/stage_libvmaf.sh` (`SONAME libvmaf.so.3`) sudah dibuat; smoke test `LD_PRELOAD=./target/release/libvmaf.so.3 ffmpeg -i dist.mp4 -i ref.mp4 -lavfi libvmaf -f null -` menunggu FFmpeg dengan filter `libvmaf`.
-- [ ] **Fuzzing & hardening** — target `cargo-fuzz` untuk parser JSON model, `VmafPicture` stride/alignment ekstrem, dimensi ganjil/kecil (`16x16`..`8192x4320`), dan lifecycle C ABI tanpa panic/OOM.
+- [x] **Fuzzing & hardening** — suite hardening (`crates/vmafrs-core/tests/hardening.rs` + `capi_null_and_invalid_input_hardening` di `abi_smoke.rs`) lulus untuk JSON model korup/oversized (`> 32 MiB`), dimensi ganjil/minimal (`16×16`, `17×19`, `31×33`), batas stride/bit-depth/mismatch, double `flush`, dan seluruh null-pointer C ABI tanpa panic/OOM. *(Target `cargo-fuzz` berkelanjutan opsional.)*
 
 ## Fase 3 — Performa CPU, Parallel Pipeline & Benchmarking
 

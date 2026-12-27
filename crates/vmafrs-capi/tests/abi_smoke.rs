@@ -68,3 +68,42 @@ fn capi_struct_sizes_and_offsets_match_libvmaf_v3_x86_64() {
     assert_eq!(offset_of!(VmafModelCollectionScore, score_type), 0);
     assert_eq!(offset_of!(VmafModelCollectionScore, bootstrap), 8);
 }
+
+#[test]
+fn capi_null_and_invalid_input_hardening() {
+    unsafe {
+        let cfg = VmafConfiguration {
+            log_level: 0,
+            n_threads: 1,
+            n_subsample: 1,
+            cpumask: 0,
+            gpumask: 0,
+        };
+        assert_ne!(vmaf_init(ptr::null_mut(), cfg), 0);
+        assert_ne!(vmaf_close(ptr::null_mut()), 0);
+        assert_ne!(vmaf_picture_alloc(ptr::null_mut(), 1, 8, 64, 64), 0);
+        assert_ne!(vmaf_picture_ref(ptr::null_mut(), ptr::null_mut()), 0);
+        assert_ne!(vmaf_picture_unref(ptr::null_mut()), 0);
+        assert_ne!(
+            vmaf_read_pictures(ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), 0),
+            0
+        );
+        assert_ne!(
+            vmaf_model_load_from_path(ptr::null_mut(), ptr::null_mut(), ptr::null()),
+            0
+        );
+        vmaf_model_destroy(ptr::null_mut());
+        vmaf_model_collection_destroy(ptr::null_mut());
+        assert_ne!(
+            vmaf_feature_score_pooled(ptr::null_mut(), ptr::null(), 2, ptr::null_mut(), 0, 0),
+            0
+        );
+        assert_ne!(vmaf_write_output(ptr::null_mut(), ptr::null(), 2), 0);
+
+        let mut pic: VmafPicture = std::mem::zeroed();
+        assert_ne!(vmaf_picture_alloc(&mut pic, 99, 8, 64, 64), 0);
+        assert_ne!(vmaf_picture_alloc(&mut pic, 1, 9, 64, 64), 0);
+        assert_ne!(vmaf_picture_alloc(&mut pic, 1, 8, 8, 8), 0);
+        assert_ne!(vmaf_picture_alloc(&mut pic, 1, 8, 20_000, 16), 0);
+    }
+}
