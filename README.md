@@ -53,6 +53,11 @@ Verified on the deterministic 8-bit and 10-bit synthetic corpus (`128×72×4` fr
 
 `readelf -d target/release/libvmaf.so.3` reports `SONAME [libvmaf.so.3]` and only standard OS runtime libraries (`libgcc_s.so.1`, `libm.so.6`, `libc.so.6`, `ld-linux-x86-64.so.2`).
 
+Verified end-to-end as a drop-in replacement inside FFmpeg `n6.1.1` (`--enable-libvmaf`, `testsrc 128×72` 4 frames, `vmaf_v0.6.1.json`):
+
+- C `libvmaf.so.3`: `VMAF score: 98.394947`
+- `LD_PRELOAD=./target/release/libvmaf.so.3`: `VMAF score: 98.391188` (**`Δ = 0.003759`**)
+
 ## Real GPU Benchmarks (Vulkan Tesla T4)
 
 Measured via `./scripts/colab_t4_verify.sh` on a real NVIDIA Tesla T4 (driver `580.82.07`, `wgpu 29.0.4`):
